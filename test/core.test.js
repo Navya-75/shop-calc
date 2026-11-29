@@ -9,7 +9,6 @@ const { toWorkbook } = require("../server/lib/report-builder");
 const { makeHtml } = require("../server/lib/pdf-report");
 const { openDatabase, seedRateWorkbook, seedDocument, upsertPageExtraction } = require("../server/lib/db");
 const { buildReport } = require("../server/lib/report-builder");
-const { isBasicAuthAuthorized } = require("../server/lib/auth");
 
 const rates = [{ id: 1, name: "MORPHEUSBLUE-Q", size: "750ML", rate: "1360", approved: true }];
 const enabled = { soldFormulaEnabled: true, amountFormulaEnabled: true, stockValueEnabled: true };
@@ -17,14 +16,6 @@ const confirmed = {
   brand: "MORPHEUS BLUE", size: "Q", ob: 10, rb: 4, cb: 12, rate: 1360, sold: 2, amount: 2720,
   confirmed: true,
 };
-
-test("Render basic authentication accepts only the configured username and password", () => {
-  const header = "Basic " + Buffer.from("owner:Example_Strong_Pass_123").toString("base64");
-  assert.equal(isBasicAuthAuthorized(header, "owner", "Example_Strong_Pass_123"), true);
-  assert.equal(isBasicAuthAuthorized(header, "owner", "wrong-password"), false);
-  assert.equal(isBasicAuthAuthorized("Bearer token", "owner", "Example_Strong_Pass_123"), false);
-  assert.equal(isBasicAuthAuthorized(header, null, null), false);
-});
 
 test("checks Sold, amount, and closing stock value with the approved workbook rate", () => {
   const result = calculateEntry(confirmed, rates, enabled);

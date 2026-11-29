@@ -12,7 +12,6 @@ const { readRegisterPage } = require("./server/lib/ocr");
 const { buildReport, toWorkbook } = require("./server/lib/report-builder");
 const { renderReportPdf } = require("./server/lib/pdf-report");
 const { normalizeName, normalizeSize } = require("./server/lib/calculations");
-const { isBasicAuthAuthorized } = require("./server/lib/auth");
 const exec = promisify(execFile);
 
 const ROOT = __dirname;
@@ -242,9 +241,6 @@ async function runOcrJob(job, document) {
 }
 
 async function initialize() {
-  if (process.env.NODE_ENV === "production" && (!process.env.APP_USERNAME || !process.env.APP_PASSWORD || process.env.APP_PASSWORD.length < 12)) {
-    throw new Error("Set APP_USERNAME and a strong APP_PASSWORD (at least 12 characters) before starting in production.");
-  }
   await Promise.all([fs.mkdir(UPLOADS, { recursive: true }), fs.mkdir(PAGES, { recursive: true }), fs.mkdir(EXPORTS, { recursive: true }), fs.mkdir(TMP, { recursive: true })]);
   db = openDatabase(path.join(DATA, "wine-shop.sqlite"));
   if (!getMeta(db, "active_rate_version")) {
@@ -275,18 +271,6 @@ async function handle(request, response) {
   const url = new URL(request.url, "http://127.0.0.1");
   const method = request.method.toUpperCase();
   const pathname = decodeURIComponent(url.pathname);
-  const healthCheck = method === "GET" && pathname === "/api/health";
-  if (!healthCheck && (process.env.APP_USERNAME || process.env.APP_PASSWORD || process.env.NODE_ENV === "production") &&
-      !isBasicAuthAuthorized(request.headers.authorization, process.env.APP_USERNAME, process.env.APP_PASSWORD)) {
-    response.writeHead(401, {
-      "www-authenticate": 'Basic realm="Hanuman Wines", charset="UTF-8"',
-      "cache-control": "no-store",
-      "content-type": "text/plain; charset=utf-8",
-      "x-content-type-options": "nosniff",
-    });
-    response.end("Sign in to access the wine shop accounting app.");
-    return;
-  }
   if (pathname.startsWith("/api/")) {
     if (method === "GET" && pathname === "/api/dashboard") {
       const documents = listDocuments(db);

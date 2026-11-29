@@ -70,19 +70,17 @@ This repository includes `Dockerfile` and `render.yaml`. The container installs 
 
 The Render Blueprint uses a paid `0.5c-512mb` web service and a 1 GB persistent disk mounted at `/var/data`. Render's free web services do not support persistent disks, and their local files can be lost on restart or deploy. Review the plan and disk before creating the service.
 
-The service is reachable on the public internet, so the Blueprint requires a sign-in. When Render prompts for secrets, set:
+The service is reachable on the public internet and does not require a sign-in. Anyone with the service URL can view and change records, upload files, change rates, and download reports. When Render prompts for the optional handwriting-recognition secret, set:
 
-- `APP_USERNAME`: the username for your website.
-- `APP_PASSWORD`: a strong password with at least 12 characters.
 - `OPENAI_API_KEY`: your private handwriting-recognition API key.
 
-Set these in Render's Environment settings only. Do not add passwords, API keys, PDFs, or Excel workbooks to GitHub. The app's Render configuration binds to `0.0.0.0`, uses `/var/data` for the database and uploaded files, and keeps the health check available at `/api/health`.
+Set the API key in Render's Environment settings only. Do not add API keys, PDFs, or Excel workbooks to GitHub. The app's Render configuration binds to `0.0.0.0`, uses `/var/data` for the database and uploaded files, and keeps the health check available at `/api/health`.
 
-To deploy, connect the GitHub repository in Render and create a Blueprint from `render.yaml`. After the service is live, sign in, upload the government rate workbook from **Manage Government Rates**, then upload the daily PDFs. The reference files are deliberately not copied into the GitHub repository.
+To deploy, connect the GitHub repository in Render and create a Blueprint from `render.yaml`. After the service is live, upload the government rate workbook from **Manage Government Rates**, then upload the daily PDFs. The reference files are deliberately not copied into the GitHub repository.
 
 ## Local data
 
 The SQLite database, newly uploaded PDFs, rendered page images, and exported report files are stored in `data/`. `.env` and `data/` are excluded from Git.
 
-The local server listens on `127.0.0.1` by default. The Render Blueprint enables Basic Authentication and a persistent data disk for hosted use.
+The local server listens on `127.0.0.1` by default. The Render Blueprint uses a persistent data disk for hosted use.
 
