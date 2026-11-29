@@ -53,6 +53,8 @@ The PDFs are scanned handwriting, so automatic reading uses a vision-capable API
 
 The server renders each PDF page to a 2,400-pixel grayscale image before sending it for transcription. API results include a confidence estimate, but it is not a guarantee. Every row starts at **NEEDS REVIEW** and must be checked against the original page before it enters verified totals. The key is never sent to the browser. Set `OPENAI_VISION_MODEL` in `.env` if you want to use another image-capable model supported by the Responses API.
 
+The handwriting API is optional. To avoid API charges, open **Verify Extracted Data**, read each scan, and enter product rows manually. The sales, stock, and error checks run locally. On page 8, payment labels and values can also be entered manually; the cash-total formula remains off until enabled in Settings.
+
 OpenAI API references: [image input](https://developers.openai.com/api/docs/guides/images-vision) and [structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
 
 ## Reports and rate history

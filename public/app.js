@@ -165,7 +165,7 @@ function metric(label, value, note, kind = "") {
 function renderUpload() {
   const docs = state.documents;
   let html = heading("Add daily register PDFs", "Choose one or more scanned PDFs. Each original file is kept intact. You can read the handwriting after upload.");
-  if (!state.dashboard.ocrConfigured) html += '<div class="notice warning">OCR setup is not complete yet. Uploads will be saved safely, but automatic reading starts after the API key is added.</div>';
+  if (!state.dashboard.ocrConfigured) html += '<div class="notice warning">Automatic handwriting reading uses a paid API. You can still enter values manually from the scanned pages and use the calculations without OCR credits.</div>';
   html += '<form id="upload-form" class="panel"><div class="panel-body"><label class="drop-zone" id="drop-zone" for="pdf-files"><div class="drop-icon">↑</div><h2>Choose PDF files</h2><p>You can select several files at once. PDF files only.</p><span class="button button-primary">Browse PDFs</span><input class="upload-input" type="file" id="pdf-files" accept="application/pdf,.pdf" multiple></label><div id="selected-files" class="file-list"></div><div class="toolbar" style="margin:18px 0 0"><button class="button button-primary" type="submit">Save selected PDFs</button><span class="muted">Original files are not changed.</span></div></div></form>';
   html += '<section class="panel" style="margin-top:20px"><div class="panel-header"><h2>PDFs available</h2><span>' + docs.length + " files</span></div><div class=\"table-wrap\"><table><thead><tr><th>PDF file</th><th>Pages</th><th>Register date</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>";
   html += docs.length ? docs.map(doc => '<tr><td>' + docLabel(doc) + '</td><td>' + doc.pageCount + '</td><td>' + dateLabel(doc.registerDate) + '</td><td>' + esc(doc.documentType.replace("_", " ")) + '</td><td>' + pill(doc.status) + '</td><td><button class="button button-secondary button-small" data-extract="' + esc(doc.id) + '">Read handwriting</button></td></tr>').join("") : '<tr><td colspan="6" class="table-empty">Upload your first register PDF to see it here.</td></tr>';
@@ -201,7 +201,7 @@ async function renderVerify() {
   const pageData = await api("/api/documents/" + encodeURIComponent(doc.id) + "/pages/" + pageNumber);
   state.currentPageData = pageData.page;
   state.pageRotation = pageData.rotation || 0;
-  let html = heading("Compare the page with the extracted values", "Read the original handwriting at left. Correct the fields on the right, then confirm the row. Unclear numbers stay out of verified totals.");
+  let html = heading("Review the handwritten values", "Use OCR if configured, or enter rows manually from the scanned page. Confirm each row before it enters verified totals.");
   html += '<div class="toolbar"><label class="field" style="min-width:300px;margin:0"><span class="field-label">PDF file</span><select class="control-select" id="verify-document">' + docOptions(doc.id) + '</select></label><button class="button button-primary" data-extract="' + esc(doc.id) + '">↗ &nbsp; Read all pages</button>';
   html += '<span class="spacer"></span><span>' + doc.pageCount + " pages · " + esc(doc.filename) + "</span></div>";
   if (state.currentJob && state.currentJob.documentId === doc.id) html += '<div class="notice">Reading page ' + state.currentJob.current + " of " + state.currentJob.total + "… " + state.currentJob.completed + " completed.</div>";
@@ -213,7 +213,7 @@ async function renderVerify() {
   if (pageData.page?.handwrittenTotal != null) html += '<div class="panel-body">Handwritten page total: <strong>' + money(pageData.page.handwrittenTotal) + "</strong></div>";
   html += "</div>";
   if (!pageData.page) {
-    html += '<div class="panel empty-state"><h2>This page has not been read yet</h2><p>Start handwriting recognition to create review cards for every brand on this PDF.</p><button class="button button-primary" data-extract="' + esc(doc.id) + '">Read all pages</button><p class="muted">If the handwriting service is not configured, follow the steps in Settings.</p></div>';
+    html += '<div class="panel empty-state"><h2>This page has no entries yet</h2><p>Read it with the optional handwriting service or use the manual entry form below. The formulas run without OCR credits.</p></div>';
   } else if (!pageData.page.entries.length) {
     const pageError = (pageData.page.pageNotes || []).join("; ");
     const isOcrError = pageData.page.status === "OCR ERROR";
@@ -223,7 +223,8 @@ async function renderVerify() {
     html += pageData.page.entries.map(entry => verifyCard(entry, pageData.rotation || 0)).join("");
     html += "</div>";
   }
-  if (pageData.page?.dailySummary) html += cashSummaryForm(pageData.page);
+  html += manualEntryForm(doc.id, pageNumber);
+  if (pageData.page?.dailySummary || (pageNumber === 8 && pageCount === 8)) html += cashSummaryForm(pageData.page || {});
   html += "</section></div>";
   content.innerHTML = html;
   updateHighlight();
@@ -244,8 +245,9 @@ function verifyCard(entry, rotation) {
   const note = (entry.reviewNotes || []).length ? '<div class="notice warning" style="margin:12px 0 0">Reading note: ' + esc(entry.reviewNotes.join("; ")) + "</div>" : "";
   const checkNote = entry.result?.explanation ? '<div class="notice warning" style="margin:12px 0 0"><strong>Calculation check:</strong> ' + esc(entry.result.explanation) + "</div>" : "";
   const box = entry.bbox ? '<div class="row-highlight" data-highlight="' + entry.id + '" data-x="' + entry.bbox.x + '" data-y="' + entry.bbox.y + '" data-w="' + entry.bbox.width + '" data-h="' + entry.bbox.height + '"></div>' : "";
+  const sourceLabel = entry.confidence == null ? "Manual entry" : "OCR estimate: " + Math.round(entry.confidence * 100) + "%";
   return '<article class="verify-card ' + (state.selectedEntry === entry.id ? "selected" : "") + '" data-entry-card="' + entry.id + '" data-rotation="' + rotation + '">' +
-    '<div class="verify-card-head"><strong>' + esc(row.brand || "Brand needs review") + " · " + esc(row.size || "Size unclear") + '</strong><span class="confidence">OCR estimate: ' + Math.round((entry.confidence || 0) * 100) + "%</span>" + pill(entry.status) + "</div>" +
+    '<div class="verify-card-head"><strong>' + esc(row.brand || "Brand needs review") + " · " + esc(row.size || "Size unclear") + '</strong><span class="confidence">' + sourceLabel + "</span>" + pill(entry.status) + "</div>" +
     '<div class="verify-card-body"><form data-entry-form="' + entry.id + '"><div class="verify-fields">' + inputs + rateSelect + "</div>" + note + checkNote +
     '<div class="verify-actions"><button class="button button-primary button-small" type="button" data-confirm-entry="' + entry.id + '">Confirm and check</button><button class="button button-secondary button-small" type="button" data-review-entry="' + entry.id + '">Keep for review</button></div></form></div>' + box + "</article>";
 }
@@ -260,14 +262,26 @@ function findExactRateId(row) {
   const candidates = state.rates.filter(rate => normalizeUiSize(rate.size) === normalizeUiSize(row.size) && normalizeUiBrand(rate.name) === normalizeUiBrand(row.brand));
   return candidates.length === 1 ? candidates[0].id : "";
 }
+function manualEntryForm(documentId, pageNumber) {
+  const fields = [
+    ["brand", "Brand / product", "text", true], ["size", "Size (Q/P/N or ML)", "text", true],
+    ["category", "Section / category", "text", false], ["ob", "OB", "number", false],
+    ["rb", "RB", "number", false], ["gb", "GB (record only)", "number", false],
+    ["cb", "CB", "number", false], ["rate", "Handwritten rate", "number", false],
+    ["sold", "Sold", "number", false], ["amount", "Written amount", "number", false],
+  ];
+  const controls = fields.map(([name, label, type, required]) => '<div class="verify-field"><label for="manual-' + name + '">' + label + '</label><input id="manual-' + name + '" name="' + name + '" type="' + type + '"' + (type === "number" ? ' min="0" step="any"' : "") + (required ? " required" : "") + (name === "category" ? ' value="Register entries"' : "") + ' autocomplete="off"></div>').join("");
+  return '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2>Enter a brand manually</h2></div><div class="panel-body"><p>Use the scanned page at left to enter the handwritten values. This works without paid OCR credits; GB is recorded only.</p><form id="manual-entry-form" data-document="' + esc(documentId) + '" data-page="' + pageNumber + '"><div class="verify-fields">' + controls + '</div><button class="button button-primary button-small" type="submit">Add row and calculate</button></form></div></section>';
+}
 function cashSummaryForm(page) {
   const value = { ...(page.dailySummary || {}), ...(page.correctedSummary || {}) };
-  const counterRows = value.counterRows || [];
-  let html = '<section class="panel" style="margin-top:16px"><div class="panel-header"><div><h2>Page 8 cash and payment summary</h2><div class="table-sub bilingual">Compare the handwritten figures before confirming. / చేతిరాత మొత్తాలను పరిశీలించి నిర్ధారించండి.</div></div>' + pill(page.summaryStatus || "NEEDS REVIEW") + '</div><div class="panel-body"><form data-summary-form><div class="verify-fields">';
+  const counterRows = value.counterRows?.length ? value.counterRows : Array.from({ length: 5 }, () => ({ paymentType: "", counter1: null, counter2: null }));
+  let html = '<section class="panel" style="margin-top:16px"><div class="panel-header"><div><h2>Page 8 cash and payment summary</h2><div class="table-sub bilingual">Compare the handwritten figures before confirming. / చేతిరాత మొత్తాలను పరిశీలించి నిర్ధారించండి.</div></div>' + pill(page.summaryStatus || "NEEDS REVIEW") + '</div><div class="panel-body"><form data-summary-form data-counter-count="' + counterRows.length + '"><div class="verify-fields">';
   for (let index = 0; index < counterRows.length; index++) {
     const row = counterRows[index];
-    html += '<div class="verify-field"><label>' + esc(row.paymentType) + ' · Counter 1</label><input name="counter-' + index + '-one" value="' + esc(row.counter1 ?? "") + '"></div>';
-    html += '<div class="verify-field"><label>' + esc(row.paymentType) + ' · Counter 2</label><input name="counter-' + index + '-two" value="' + esc(row.counter2 ?? "") + '"></div>';
+    html += '<div class="verify-field"><label>Payment type</label><input name="payment-type-' + index + '" placeholder="e.g. PhonePe" value="' + esc(row.paymentType ?? "") + '"></div>';
+    html += '<div class="verify-field"><label>Counter 1</label><input name="counter-' + index + '-one" value="' + esc(row.counter1 ?? "") + '"></div>';
+    html += '<div class="verify-field"><label>Counter 2</label><input name="counter-' + index + '-two" value="' + esc(row.counter2 ?? "") + '"></div>';
   }
   for (const [key, label] of [["otherCash","Other Cash"],["expenditure","Expenditure"],["balance","Balance"],["cash","Cash"],["total","Written Total"]]) {
     html += '<div class="verify-field"><label>' + label + '</label><input name="' + key + '" value="' + esc(value[key] ?? "") + '"></div>';
@@ -295,11 +309,13 @@ async function saveCashSummary(confirmed) {
   if (!form) return;
   const formValues = Object.fromEntries(new FormData(form).entries());
   const original = state.currentPageData?.dailySummary || {};
-  const counterRows = (original.counterRows || []).map((row, index) => ({
-    ...row,
-    counter1: formValues["counter-" + index + "-one"] === "" ? null : Number(formValues["counter-" + index + "-one"]),
-    counter2: formValues["counter-" + index + "-two"] === "" ? null : Number(formValues["counter-" + index + "-two"]),
-  }));
+  const counterRows = [];
+  for (let index = 0; index < Number(form.dataset.counterCount || 0); index++) {
+    const counter1 = formValues["counter-" + index + "-one"] === "" ? null : Number(formValues["counter-" + index + "-one"]);
+    const counter2 = formValues["counter-" + index + "-two"] === "" ? null : Number(formValues["counter-" + index + "-two"]);
+    const paymentType = String(formValues["payment-type-" + index] || "").trim();
+    if (paymentType || counter1 !== null || counter2 !== null) counterRows.push({ paymentType: paymentType || "Payment " + (index + 1), counter1, counter2 });
+  }
   const summary = { ...original, counterRows };
   for (const key of ["otherCash", "expenditure", "balance", "cash", "total"]) {
     const value = formValues[key];
@@ -426,6 +442,7 @@ async function renderSettings() {
   html += hosted
     ? '<div class="subsection"><h3>Set up the handwriting service</h3><p>Add <code>OPENAI_API_KEY</code> to this service’s Environment settings in Render, then redeploy.</p><p class="notice warning">Each page image is sent to the selected vision service for transcription. Unclear values remain marked for review.</p></div>'
     : '<div class="subsection"><h3>Set up the handwriting service</h3><ol><li>Copy <code>.env.example</code> to a new file named <code>.env</code>.</li><li>Add your OpenAI API key after <code>OPENAI_API_KEY=</code>.</li><li>Save the file and restart this website.</li></ol><p class="notice warning">Each page image is sent to the selected vision service for transcription. Unclear values remain marked for review.</p></div>';
+  html += '<div class="subsection"><p>You can skip the paid handwriting service and enter each brand from the scanned page manually. Calculation checks run locally without API credits.</p></div>';
   html += '<div class="subsection"><h3>Local storage</h3><p>' + esc(data.storagePath) + '</p><p>Workbook version: ' + esc(state.rateVersion?.label || "Not loaded") + '</p></div></div></section></div>';
   content.innerHTML = html;
 }
@@ -435,6 +452,8 @@ function settingCheck(name, title, detail, checked) {
 
 async function startExtraction(documentId) {
   try {
+    const doc = state.documents.find(item => item.id === documentId);
+    if (doc?.entryCount > 0 && !confirm("Reading the PDF again can replace existing rows on pages that are read successfully. Continue?")) return;
     const result = await api("/api/documents/" + encodeURIComponent(documentId) + "/extract", { method: "POST" });
     state.currentJob = { id: result.jobId, documentId, current: 0, total: result.pageCount, completed: 0 };
     toast("Started reading the pages. You can continue reviewing while it works.");
@@ -587,6 +606,16 @@ content.addEventListener("click", async event => {
 content.addEventListener("submit", async event => {
   event.preventDefault();
   try {
+    if (event.target.id === "manual-entry-form") {
+      const documentId = event.target.dataset.document;
+      const pageNumber = Number(event.target.dataset.page);
+      const fields = Object.fromEntries(new FormData(event.target).entries());
+      await api("/api/documents/" + encodeURIComponent(documentId) + "/pages/" + pageNumber + "/manual-entries", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fields }),
+      });
+      state.verifyDocId = documentId; state.verifyPage = pageNumber;
+      await refreshWorkspace(); toast("Manual brand row added. Review the handwriting and calculation."); return render();
+    }
     if (event.target.id === "upload-form") {
       const input = $("#pdf-files");
       if (!input.files.length) return toast("Choose at least one PDF.", true);

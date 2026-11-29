@@ -114,6 +114,21 @@ function upsertPageExtraction(db, documentId, pageNumber, extraction) {
   db.prepare("UPDATE documents SET document_type=?,last_error=NULL WHERE id=?").run(detected, documentId);
 }
 
+function ensureManualPage(db, documentId, pageNumber, category = "Register entries") {
+  db.prepare("INSERT INTO pages(document_id,page_number,category,document_type,status,page_notes_json) VALUES(?,?,?,'daily_register','DONE','[]') ON CONFLICT(document_id,page_number) DO UPDATE SET category=CASE WHEN pages.category IS NULL OR pages.category='' THEN excluded.category ELSE pages.category END,document_type='daily_register',status='DONE',page_notes_json='[]'")
+    .run(documentId, pageNumber, category || "Register entries");
+  db.prepare("UPDATE documents SET document_type='daily_register',last_error=NULL WHERE id=?").run(documentId);
+}
+
+function addManualEntry(db, documentId, pageNumber, category, fields) {
+  ensureManualPage(db, documentId, pageNumber, category);
+  const id = crypto.randomUUID();
+  const original = { ...fields, manualEntry: true };
+  db.prepare("INSERT INTO entries(id,document_id,page_number,category,original_json,confidence,review_notes_json,bbox_json,confirmed,status,created_at,updated_at) VALUES(?,?,?,?,?,NULL,?,NULL,0,'NEEDS REVIEW',?,?)")
+    .run(id, documentId, pageNumber, category || "Register entries", JSON.stringify(original), JSON.stringify(["Entered manually; compare with the scanned page before confirming."]), now(), now());
+  return id;
+}
+
 function listEntries(db, documentId = null, pageNumber = null) {
   let sql = "SELECT * FROM entries"; const clauses = []; const params = [];
   if (documentId) { clauses.push("document_id=?"); params.push(documentId); }
@@ -190,7 +205,7 @@ function getReport(db, id) {
 
 module.exports = {
   openDatabase, getMeta, setMeta, addRateVersion, listRates, seedRateWorkbook, seedDocument,
-  listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, getPage, setPageRotation, updatePageSummary, listEntries, updateEntry,
+  listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, listEntries, updateEntry,
   setDocumentStatus, getFormulaSettings, saveFormulaSettings, saveReport, listReports, getReport, now, parseJson,
 };
 

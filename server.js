@@ -5,7 +5,7 @@ const http = require("node:http");
 const { createReadStream } = require("node:fs");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
-const { openDatabase, getMeta, setMeta, addRateVersion, listRates, seedRateWorkbook, seedDocument, listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, getPage, setPageRotation, updatePageSummary, listEntries, updateEntry, setDocumentStatus, getFormulaSettings, saveFormulaSettings, saveReport, listReports, getReport, now } = require("./server/lib/db");
+const { openDatabase, getMeta, setMeta, addRateVersion, listRates, seedRateWorkbook, seedDocument, listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, listEntries, updateEntry, setDocumentStatus, getFormulaSettings, saveFormulaSettings, saveReport, listReports, getReport, now } = require("./server/lib/db");
 const { importWorkbook, exportWorkbook } = require("./server/lib/workbook");
 const { pageCount, renderPage } = require("./server/lib/pdf");
 const { readRegisterPage } = require("./server/lib/ocr");
@@ -187,6 +187,7 @@ function verifyNumericFields(fields) {
   }
   if (result.brand !== null && result.brand !== undefined && String(result.brand).length > 120) throw fail("Brand name is too long.");
   if (result.size !== null && result.size !== undefined && String(result.size).length > 40) throw fail("Size is too long.");
+  if (result.rateItemId === "" || result.rateItemId === undefined) result.rateItemId = null;
   if (result.rateItemId !== null && result.rateItemId !== undefined && (!Number.isInteger(Number(result.rateItemId)) || Number(result.rateItemId) < 1)) throw fail("Choose a valid approved rate.");
   return result;
 }
@@ -527,8 +528,7 @@ async function handle(request, response) {
       const document = getDocument(db, summaryMatch[1]);
       if (!document) throw fail("PDF not found.", 404);
       const pageNo = Number(summaryMatch[2]);
-      const page = getPage(db, document.id, pageNo);
-      if (!page?.dailySummary) throw fail("No page 8 cash summary was extracted from this page.", 404);
+      if (pageNo < 1 || pageNo > document.page_count) throw fail("Page number is out of range.");
       const body = await readJson(request);
       const summary = body.summary;
       if (!summary || typeof summary !== "object" || !Array.isArray(summary.counterRows)) throw fail("Cash summary values could not be read.");
@@ -540,9 +540,30 @@ async function handle(request, response) {
       for (const field of ["otherCash", "expenditure", "balance", "cash", "total"]) {
         if (summary[field] !== null && (!Number.isFinite(Number(summary[field])) || Number(summary[field]) < 0)) throw fail("Cash summary values must be zero or greater.");
       }
+      ensureManualPage(db, document.id, pageNo, pageNo === 8 ? "Cash and payment summary" : "Register entries");
       updatePageSummary(db, document.id, pageNo, { corrected: summary, confirmed: body.confirmed === true, status: "NEEDS REVIEW", result: null });
       const report = buildReport(db, document.id);
       json(response, 200, { status: report.pages.find(item => item.pageNumber === pageNo)?.dailySummaryStatus || "NEEDS REVIEW" });
+      return;
+    }
+    const manualEntryMatch = pathname.match(/^\/api\/documents\/([^/]+)\/pages\/(\d+)\/manual-entries$/);
+    if (method === "POST" && manualEntryMatch) {
+      const document = getDocument(db, manualEntryMatch[1]);
+      if (!document) throw fail("PDF not found.", 404);
+      const pageNo = Number(manualEntryMatch[2]);
+      if (pageNo < 1 || pageNo > document.page_count) throw fail("Page number is out of range.");
+      const body = await readJson(request);
+      const fields = verifyNumericFields(body.fields || {});
+      fields.brand = String(fields.brand || "").trim();
+      fields.size = String(fields.size || "").trim();
+      if (!fields.brand || !fields.size) throw fail("Enter the brand and size from the scanned page.");
+      const category = String(body.category || fields.category || "Register entries").trim().slice(0, 80) || "Register entries";
+      delete fields.category;
+      const currentRates = listRates(db);
+      if (currentRates.version) updateDocumentRateVersion(db, document.id, currentRates.version.id);
+      const id = addManualEntry(db, document.id, pageNo, category, fields);
+      const report = buildReport(db, document.id);
+      json(response, 201, { entryId: id, report });
       return;
     }
     const pageMatch = pathname.match(/^\/api\/documents\/([^/]+)\/pages\/(\d+)(\/image)?$/);
