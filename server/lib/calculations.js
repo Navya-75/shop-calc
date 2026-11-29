@@ -98,7 +98,6 @@ function calculateEntry(entry, rates, config = {}) {
         : "No approved rate matches this brand and size. Add a rate or choose a matching brand.";
     }
 
-    if (!entry.confirmed) return result;
     if (!match.rate || !match.rate.approved) return result;
     const problems = [];
     const missing = [];
@@ -129,6 +128,15 @@ function calculateEntry(entry, rates, config = {}) {
     }
     if (read.rate !== null && read.rate !== "" && toMinorUnits(read.rate) !== toMinorUnits(match.rate.rate)) {
       problems.push(`The written rate (${read.rate}) differs from the approved rate (${match.rate.rate}).`);
+    }
+    if (!entry.confirmed) {
+      result.status = "NEEDS REVIEW";
+      result.explanation = problems.length
+        ? "Preliminary OCR check: " + problems.join(" ") + " Confirm these handwritten values before treating the discrepancy as a register error."
+        : missing.length
+          ? "Confirm the handwriting before this brand can be checked. " + missing.join(" ")
+          : "Preliminary OCR values match the enabled checks. Confirm the handwriting before including this brand in verified totals.";
+      return result;
     }
     result.status = problems.length ? "ERROR" : missing.length ? "NEEDS REVIEW" : "CORRECT";
     result.explanation = problems.length ? problems.join(" ") : missing.length ? missing.join(" ") : "The confirmed values match the approved rate and enabled checks.";

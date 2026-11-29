@@ -23,7 +23,8 @@ function pageHtml(page) {
     ];
     const cells = values.map(value => "<td>" + escapeHtml(value) + "</td>").join("");
     const statusClass = row.status === "CORRECT" ? "good" : row.status === "ERROR" ? "bad" : "review";
-    return "<tr>" + cells + '<td class="status ' + statusClass + '">' + escapeHtml(row.status) + "</td></tr>";
+    const explanation = row.explanation ? '<tr class="row-explanation"><td colspan="13"><strong>Why / next step:</strong> ' + escapeHtml(row.explanation) + "</td></tr>" : "";
+    return "<tr>" + cells + '<td class="status ' + statusClass + '">' + escapeHtml(row.status) + "</td></tr>" + explanation;
   }).join("");
   let html = '<section class="report-page"><h2>Page ' + page.pageNumber + ": " + escapeHtml(page.category || "Register entries") + "</h2>";
   html += '<div class="subline">Handwritten page total: ' + money(page.handwrittenTotal) + " &nbsp; | &nbsp; Calculated total for confirmed entries: " + money(page.verifiedAmountTotal) + " &nbsp; | &nbsp; Stock value: " + money(page.verifiedStockTotal) + "</div>";
@@ -57,7 +58,7 @@ function makeHtml(report) {
     '.note{font-size:8pt;margin-top:2mm;padding:1.5mm;background:#fff4df;border-left:4px solid #ce7b16;break-inside:avoid;page-break-inside:avoid}.report-page{page-break-after:always}.report-page:last-child{page-break-after:auto}' +
     '.subline{margin-bottom:3mm;color:#5e5860;font-size:9pt}table{width:100%;border-collapse:collapse;table-layout:auto;font-size:8.5pt}' +
     'th{background:#6e1d3b;color:white;text-align:left}th,td{border:1px solid #d8d2d7;padding:2.2mm 1.5mm;vertical-align:top}' +
-    'tr:nth-child(even){background:#faf8f9}.status{font-weight:bold}.good{color:#1c7347}.bad{color:#b12c35}.review{color:#ae6500}.notes{font-size:8pt;color:#6b626b}';
+    'tr:nth-child(even){background:#faf8f9}.row-explanation td{font-size:8pt;background:#fff7e8}.status{font-weight:bold}.good{color:#1c7347}.bad{color:#b12c35}.review{color:#ae6500}.notes{font-size:8pt;color:#6b626b}';
   let html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Wine shop report</title><style>' + css + "</style></head><body>";
   html += '<section class="cover"><h1>Daily Wine Shop Account Report</h1>';
   html += '<div class="meta"><b>Source:</b> ' + escapeHtml(report.sourceFilename) + ' &nbsp; <b>Register date:</b> ' + escapeHtml(report.reportDate || "Needs review") + "<br>";

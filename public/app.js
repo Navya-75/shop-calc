@@ -215,7 +215,9 @@ async function renderVerify() {
   if (!pageData.page) {
     html += '<div class="panel empty-state"><h2>This page has not been read yet</h2><p>Start handwriting recognition to create review cards for every brand on this PDF.</p><button class="button button-primary" data-extract="' + esc(doc.id) + '">Read all pages</button><p class="muted">If the handwriting service is not configured, follow the steps in Settings.</p></div>';
   } else if (!pageData.page.entries.length) {
-    html += '<div class="panel empty-state"><h2>No product rows were recognized on this page</h2><p>Use the original image to check whether this page is a summary, an invoice, or a blank register page.</p></div>';
+    const pageError = (pageData.page.pageNotes || []).join("; ");
+    const isOcrError = pageData.page.status === "OCR ERROR";
+    html += '<div class="panel empty-state"><h2>' + (isOcrError ? "This page could not be read" : "No product rows were recognized on this page") + "</h2><p>" + esc(pageError || "Use the original image to check whether this page is a summary, an invoice, or a blank register page.") + "</p></div>";
   } else {
     html += '<div class="verify-list">';
     html += pageData.page.entries.map(entry => verifyCard(entry, pageData.rotation || 0)).join("");
@@ -240,10 +242,11 @@ function verifyCard(entry, rotation) {
   const rateOptions = '<option value="">Choose the matching approved rate</option>' + candidates.map(rate => '<option value="' + rate.id + '"' + (Number(selectedId) === Number(rate.id) ? " selected" : "") + ">" + esc(rate.name + " · " + rate.size + " · ₹" + rate.rate) + "</option>").join("");
   const rateSelect = '<div class="verify-field"><label>Approved rate match</label><select name="rateItemId">' + rateOptions + "</select></div>";
   const note = (entry.reviewNotes || []).length ? '<div class="notice warning" style="margin:12px 0 0">Reading note: ' + esc(entry.reviewNotes.join("; ")) + "</div>" : "";
+  const checkNote = entry.result?.explanation ? '<div class="notice warning" style="margin:12px 0 0"><strong>Calculation check:</strong> ' + esc(entry.result.explanation) + "</div>" : "";
   const box = entry.bbox ? '<div class="row-highlight" data-highlight="' + entry.id + '" data-x="' + entry.bbox.x + '" data-y="' + entry.bbox.y + '" data-w="' + entry.bbox.width + '" data-h="' + entry.bbox.height + '"></div>' : "";
   return '<article class="verify-card ' + (state.selectedEntry === entry.id ? "selected" : "") + '" data-entry-card="' + entry.id + '" data-rotation="' + rotation + '">' +
     '<div class="verify-card-head"><strong>' + esc(row.brand || "Brand needs review") + " · " + esc(row.size || "Size unclear") + '</strong><span class="confidence">OCR estimate: ' + Math.round((entry.confidence || 0) * 100) + "%</span>" + pill(entry.status) + "</div>" +
-    '<div class="verify-card-body"><form data-entry-form="' + entry.id + '"><div class="verify-fields">' + inputs + rateSelect + "</div>" + note +
+    '<div class="verify-card-body"><form data-entry-form="' + entry.id + '"><div class="verify-fields">' + inputs + rateSelect + "</div>" + note + checkNote +
     '<div class="verify-actions"><button class="button button-primary button-small" type="button" data-confirm-entry="' + entry.id + '">Confirm and check</button><button class="button button-secondary button-small" type="button" data-review-entry="' + entry.id + '">Keep for review</button></div></form></div>' + box + "</article>";
 }
 function normalizeUiSize(value) {
@@ -315,7 +318,7 @@ async function saveCashSummary(confirmed) {
 
 async function renderResults() {
   if (!state.resultDocId && state.documents.length) state.resultDocId = state.documents[0].id;
-  let html = heading("Calculation results", "Every brand is checked on its own. A mistake on one row does not stop the other rows from being checked.");
+  let html = heading("Calculation results", "Each readable brand is checked independently. Preliminary OCR results stay out of verified totals until you confirm the handwriting, and an error on one brand does not stop the others.");
   if (!state.resultDocId) {
     content.innerHTML = html + '<div class="panel empty-state"><h2>No PDF results yet</h2><p>Upload a daily register, read it, and confirm the handwriting first.</p><button class="button button-primary" data-go="upload">Upload Daily PDFs</button></div>';
     return;
@@ -338,8 +341,8 @@ async function renderResults() {
   html += '</tbody></table></div></div>';
   const resultCategories = ["All categories", ...new Set(report.rows.map(row => row.category || "Unassigned"))];
   html += '<div class="toolbar" style="margin-top:22px"><h2 style="margin:0">Brand-by-brand checks</h2><span class="spacer"></span><input class="control-input" style="max-width:250px" id="result-brand-search" placeholder="Search brand" value="' + esc(state.resultBrandSearch) + '"><label class="field" style="min-width:200px;margin:0"><span class="field-label">Show status</span><select id="result-status" class="control-select">' + ["All statuses","CORRECT","ERROR","NEEDS REVIEW"].map(status => '<option' + (status === state.resultStatus ? " selected" : "") + ">" + status + "</option>").join("") + '</select></label><label class="field" style="min-width:190px;margin:0"><span class="field-label">Category</span><select id="result-category" class="control-select">' + resultCategories.map(category => '<option' + (category === state.resultCategory ? " selected" : "") + ">" + esc(category) + "</option>").join("") + "</select></label></div>";
-  html += '<div class="panel"><div class="table-wrap"><table id="results-table"><thead><tr><th>Page</th><th>Brand</th><th>Size</th><th>OB</th><th>RB</th><th>CB</th><th>Rate</th><th>Sold</th><th>Written amount</th><th>Expected</th><th>Stock value</th><th>Status</th><th></th></tr></thead><tbody>';
-  html += report.rows.length ? report.rows.map(row => '<tr data-result-row data-status="' + esc(row.status) + '" data-category="' + esc(row.category || "Unassigned") + '" data-brand="' + esc(row.brand) + '"><td>' + row.pageNumber + '</td><td><div class="table-main">' + esc(row.brand) + '</div><div class="table-sub">' + esc(row.category) + '</div></td><td>' + esc(row.size) + '</td><td>' + esc(row.ob) + '</td><td>' + esc(row.rb) + '</td><td>' + esc(row.cb) + '</td><td>' + money(row.governmentRate) + '</td><td>' + esc(row.sold) + '</td><td>' + money(row.amount) + '</td><td>' + money(row.expectedAmount) + '</td><td>' + money(row.stockValue) + '</td><td>' + pill(row.status) + '</td><td><button class="link-button" data-open-row="' + esc(row.id) + '" data-open-page="' + row.pageNumber + '">Review</button></td></tr>').join("") : '<tr><td colspan="13" class="table-empty">No entries have been extracted yet. Open Verify Extracted Data and read the PDF.</td></tr>';
+  html += '<div class="panel"><div class="table-wrap"><table id="results-table"><thead><tr><th>Page</th><th>Brand</th><th>Size</th><th>OB</th><th>RB</th><th>CB</th><th>Rate</th><th>Sold</th><th>Written amount</th><th>Expected</th><th>Stock value</th><th>Status</th><th>Why / next step</th><th></th></tr></thead><tbody>';
+  html += report.rows.length ? report.rows.map(row => '<tr data-result-row data-status="' + esc(row.status) + '" data-category="' + esc(row.category || "Unassigned") + '" data-brand="' + esc(row.brand) + '"><td>' + row.pageNumber + '</td><td><div class="table-main">' + esc(row.brand) + '</div><div class="table-sub">' + esc(row.category) + '</div></td><td>' + esc(row.size) + '</td><td>' + esc(row.ob) + '</td><td>' + esc(row.rb) + '</td><td>' + esc(row.cb) + '</td><td>' + money(row.governmentRate) + '</td><td>' + esc(row.sold) + '</td><td>' + money(row.amount) + '</td><td>' + money(row.expectedAmount) + '</td><td>' + money(row.stockValue) + '</td><td>' + pill(row.status) + '</td><td class="result-explanation">' + esc(row.explanation) + '</td><td><button class="link-button" data-open-row="' + esc(row.id) + '" data-open-page="' + row.pageNumber + '">Review</button></td></tr>').join("") : '<tr><td colspan="14" class="table-empty">No entries have been extracted yet. Open Verify Extracted Data and read the PDF.</td></tr>';
   html += "</tbody></table></div></div>";
   content.innerHTML = html;
   applyResultFilters();
