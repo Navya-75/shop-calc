@@ -1,0 +1,13 @@
+{
+  "name": "wine-shop-register-checker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local-first handwritten wine shop register review and accounting reports",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

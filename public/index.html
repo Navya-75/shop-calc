@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#6c1d3b">
+    <title>Hanuman Wines · Daily Accounts</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" role="img"><path d="M12 5h16v6c0 6-3 10-7 12v8h7v4H12v-4h7v-8c-4-2-7-6-7-12V5Zm4 4v2c0 5 1.5 8 4 9.5 2.5-1.5 4-4.5 4-9.5V9H16Z" fill="currentColor"/></svg>
+          </div>
+          <div><strong>Hanuman Wines</strong><span>Daily accounts</span></div>
+        </div>
+        <div class="nav-label">WORKSPACE</div>
+        <nav class="main-nav" aria-label="Main navigation">
+          <button class="nav-item active" data-route="dashboard"><span class="nav-icon">⌂</span><span>Dashboard</span></button>
+          <button class="nav-item" data-route="upload"><span class="nav-icon">↑</span><span>Upload Daily PDFs</span></button>
+          <button class="nav-item" data-route="verify"><span class="nav-icon">✓</span><span>Verify Extracted Data</span></button>
+          <button class="nav-item" data-route="results"><span class="nav-icon">▤</span><span>Calculation Results</span></button>
+          <button class="nav-item" data-route="rates"><span class="nav-icon">₹</span><span>Manage Government Rates</span></button>
+          <button class="nav-item" data-route="reports"><span class="nav-icon">▣</span><span>Previous Reports</span></button>
+          <button class="nav-item" data-route="settings"><span class="nav-icon">⚙</span><span>Settings</span></button>
+        </nav>
+        <div class="sidebar-foot">
+          <span class="local-dot"></span><span>Saved on this computer</span>
+          <small>Your PDFs stay in the local data folder.</small>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <div>
+            <div class="eyebrow">HANUMAN WINES</div>
+            <h1 id="page-title">Dashboard</h1>
+          </div>
+          <div class="topbar-actions">
+            <span class="today-label" id="today-label"></span>
+            <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to dark mode"><span aria-hidden="true">◐</span><span>Dark mode</span></button>
+          </div>
+        </header>
+        <div id="notice-area" aria-live="polite"></div>
+        <section id="content" class="content-area" aria-live="polite"></section>
+      </main>
+    </div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
