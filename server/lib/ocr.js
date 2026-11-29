@@ -87,7 +87,12 @@ function textFromResponse(response) {
 
 async function readRegisterPage(imageBytes, { filename, pageNumber, model }) {
   const key = process.env.OPENAI_API_KEY;
-  if (!key) throw new Error("OCR is not set up. Add OPENAI_API_KEY to the private .env file, then restart the website.");
+  if (!key) {
+    const setup = process.env.NODE_ENV === "production"
+      ? "Add OPENAI_API_KEY to the Render service's Environment settings, then restart or redeploy."
+      : "Add OPENAI_API_KEY to the private .env file, then restart the website.";
+    throw new Error("OCR is not set up. " + setup);
+  }
   const dataUrl = "data:image/jpeg;base64," + imageBytes.toString("base64");
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",

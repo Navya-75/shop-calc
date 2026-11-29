@@ -197,7 +197,12 @@ function putPageError(documentId, pageNumber, message) {
 async function startOcrJob(documentId) {
   const document = getDocument(db, documentId);
   if (!document) throw fail("This PDF could not be found.", 404);
-  if (!process.env.OPENAI_API_KEY) throw fail("Handwriting recognition is not configured. Add OPENAI_API_KEY to .env, then restart the website.", 503);
+  if (!process.env.OPENAI_API_KEY) {
+    const setup = process.env.NODE_ENV === "production"
+      ? "Add OPENAI_API_KEY to the Render service's Environment settings, then restart or redeploy."
+      : "Add OPENAI_API_KEY to .env, then restart the website.";
+    throw fail("Handwriting recognition is not configured. " + setup, 503);
+  }
   if (document.page_count > 40) throw fail("This PDF has more than 40 pages. Split it into smaller PDFs first.", 413);
   const rates = listRates(db);
   if (rates.version) updateDocumentRateVersion(db, document.id, rates.version.id);
