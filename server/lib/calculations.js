@@ -254,10 +254,6 @@ function calculateEntry(entry, rates, config = {}) {
         if (deferRateMismatch) {
           result.rateCandidates = [{ name: match.rate.name, size: match.rate.size, rate: String(match.rate.rate) }];
           result.rateMatchNote = `The handwritten brand note may identify a different sub-brand. The approved ${match.rate.name} rate is INR ${match.rate.rate}, but the page shows INR ${writtenRate}; the written rate is used only to check this line's multiplication. Confirm the exact brand before the government-rate check.`;
-          if (config.stockValueEnabled && closing !== null) {
-            result.stockValue = multiplyMoney(writtenRate, read.cb);
-            result.stockValueRateSource = "written rate";
-          }
         } else if (config.stockValueEnabled && closing !== null) {
           result.stockValue = multiplyMoney(match.rate.rate, read.cb);
         }
@@ -266,10 +262,6 @@ function calculateEntry(entry, rates, config = {}) {
       result.rateCandidates = match.candidates || [];
       if (writtenRate !== null) {
         result.rateMatchNote = "No approved government-rate entry matched this brand and size; the handwritten rate is used only to check Sold × rate.";
-      }
-      if (config.stockValueEnabled && closing !== null && calculationRate !== null) {
-        result.stockValue = multiplyMoney(calculationRate, read.cb);
-        result.stockValueRateSource = "written rate";
       }
     }
 

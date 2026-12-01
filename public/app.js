@@ -205,7 +205,7 @@ function renderUpload() {
   if (!state.dashboard.ocrConfigured) html += '<div class="notice warning">Automatic reading is not set up. Ask the site manager to connect the handwriting service; users do not need to enter the register values by hand.</div>';
   html += '<form id="upload-form" class="panel"><div class="panel-body"><label class="drop-zone" id="drop-zone" for="pdf-files"><div class="drop-icon">↑</div><h2>Choose PDF files</h2><p>You can select several files at once. PDF files only.</p><span class="button button-primary">Browse PDFs</span><input class="upload-input" type="file" id="pdf-files" accept="application/pdf,.pdf" multiple></label><div id="selected-files" class="file-list"></div><div class="toolbar" style="margin:18px 0 0"><button class="button button-primary" type="submit">Save selected PDFs</button><span class="muted">Original files are not changed.</span></div></div></form>';
   html += '<section class="panel" style="margin-top:20px"><div class="panel-header"><h2>PDFs available</h2><span>' + docs.length + " files</span></div><div class=\"table-wrap\"><table><thead><tr><th>PDF file</th><th>Pages</th><th>Register date</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>";
-  html += docs.length ? docs.map(doc => '<tr><td>' + docLabel(doc) + '</td><td>' + doc.pageCount + '</td><td>' + dateLabel(doc.registerDate) + '</td><td>' + esc(doc.documentType.replace("_", " ")) + '</td><td>' + pill(doc.status) + '</td><td><button class="button button-secondary button-small" data-extract="' + esc(doc.id) + '">Read handwriting</button></td></tr>').join("") : '<tr><td colspan="6" class="table-empty">Upload your first register PDF to see it here.</td></tr>';
+  html += docs.length ? docs.map(doc => '<tr><td>' + docLabel(doc) + '</td><td>' + doc.pageCount + '</td><td>' + dateLabel(doc.registerDate) + '</td><td>' + esc(doc.documentType.replace("_", " ")) + '</td><td>' + pill(doc.status) + '</td><td><button class="button button-secondary button-small" data-extract="' + esc(doc.id) + '">Read handwriting</button> <button class="button button-danger button-small" data-delete-document="' + esc(doc.id) + '">Delete PDF</button></td></tr>').join("") : '<tr><td colspan="6" class="table-empty">Upload your first register PDF to see it here.</td></tr>';
   html += "</tbody></table></div></section>";
   content.innerHTML = html;
   bindDropZone();
@@ -254,7 +254,7 @@ async function renderVerify() {
   html += '<span class="spacer"></span><span>' + doc.pageCount + " pages · " + esc(doc.filename) + "</span></div>";
   html += '<div class="toolbar page-navigation"><button class="button button-secondary button-small" data-back-results>← Calculation results</button><button class="button button-secondary button-small" data-page="' + Math.max(1, pageNumber - 1) + '"' + (pageNumber <= 1 ? " disabled" : "") + '>← Previous page</button><span class="muted">Page ' + pageNumber + ' of ' + pageCount + '</span><button class="button button-secondary button-small" data-page="' + Math.min(pageCount, pageNumber + 1) + '"' + (pageNumber >= pageCount ? " disabled" : "") + '>Next page →</button></div>';
   if (state.currentJob && state.currentJob.status === "running") html += '<div id="job-progress" class="notice">' + (state.currentJob.retrying ? "The handwriting service is busy. Retrying unread pages automatically…" : "Reading " + esc(state.currentJob.filename || state.documents.find(item => item.id === state.currentJob.documentId)?.filename || "PDF") + ": " + esc(jobPageLabel(state.currentJob)) + " of " + state.currentJob.total + "… " + state.currentJob.completed + " completed.") + "</div>";
-  html += '<div class="notice">Stock check: OB + RB − Sold = CB. Sales amount = Sold × government rate. Page 8 contains the final cash total.</div>';
+  html += '<div class="notice">Stock check: OB + RB − Sold = CB. Sales amount = Sold × government rate. Stock in the shop = CB × approved government rate. Page 8 contains the final cash total.</div>';
   html += '<div class="page-tabs">';
   for (let p = 1; p <= pageCount; p++) html += '<button class="page-tab ' + (p === pageNumber ? "active" : "") + (p === 8 ? " page-tab-total" : "") + '" data-page="' + p + '"' + (p === 8 ? ' title="Totals and cash page"' : "") + '>' + (p === 8 ? "8 · TOTALS" : p) + "</button>";
   html += "</div>";
@@ -306,7 +306,7 @@ function verifyCard(entry, rotation) {
   const note = (entry.reviewNotes || []).length && (isMismatch || needsInput) ? '<div class="notice warning" style="margin:12px 0 0">Check reading: ' + esc(entry.reviewNotes.join("; ")) + "</div>" : "";
   const checkKind = entry.result?.automaticStatus === "MISMATCH" ? "error" : entry.result?.automaticStatus === "MATCH" ? "success" : "warning";
   const checkNote = isMismatch || needsInput ? '<div class="notice ' + checkKind + '" style="margin:12px 0 0">' + esc(entry.result?.explanation || "Check the written values against the scan.") + "</div>" : "";
-  const box = entry.bbox ? '<div class="row-highlight" data-highlight="' + entry.id + '" data-x="' + entry.bbox.x + '" data-y="' + entry.bbox.y + '" data-w="' + entry.bbox.width + '" data-h="' + entry.bbox.height + '"></div>' : "";
+  const box = entry.bbox ? '<div class="row-highlight" style="display:none" data-highlight="' + entry.id + '" data-x="' + entry.bbox.x + '" data-y="' + entry.bbox.y + '" data-w="' + entry.bbox.width + '" data-h="' + entry.bbox.height + '"></div>' : "";
   const sourceLabel = entry.confidence == null ? '<span class="confidence">Manual</span>' : "";
   const selected = state.selectedEntry === entry.id;
   return '<article class="verify-card ' + (state.selectedEntry === entry.id ? "selected" : "") + '" data-entry-card="' + entry.id + '" data-rotation="' + rotation + '">' +
@@ -378,8 +378,10 @@ function updateHighlight() {
   const image = $("#source-image");
   const wrapper = $(".source-page-wrap");
   if (!image || !wrapper) return;
-  const box = $(".row-highlight[data-highlight='" + CSS.escape(state.selectedEntry) + "']");
-  if (!box || !state.selectedEntry) { if (box) box.style.display = "none"; return; }
+  const box = state.selectedEntry ? $(".row-highlight[data-highlight='" + CSS.escape(state.selectedEntry) + "']") : null;
+  wrapper.querySelectorAll(".row-highlight").forEach(existing => { if (existing !== box) existing.remove(); });
+  if (!box) return;
+  wrapper.append(box);
   const x = Number(box.dataset.x), y = Number(box.dataset.y), w = Number(box.dataset.w), h = Number(box.dataset.h);
   box.style.left = (x * 100) + "%";
   box.style.top = (y * 100) + "%";
@@ -467,16 +469,17 @@ async function renderResults() {
   html += '</tbody></table></div></div>';
   const resultCategories = ["All categories", ...new Set(report.rows.map(row => row.category || "Unassigned"))];
   html += '<div class="toolbar" style="margin-top:22px"><h2 style="margin:0">Brand checks</h2><span class="spacer"></span><input class="control-input" style="max-width:250px" id="result-brand-search" placeholder="Search brand or sub-brand" value="' + esc(state.resultBrandSearch) + '"><label class="field" style="min-width:200px;margin:0"><span class="field-label">Show status</span><select id="result-status" class="control-select">' + ["All statuses","MATH MATCH","MATH MISMATCH","NEEDS INPUT"].map(status => '<option value="' + esc(status) + '"' + (status === state.resultStatus ? " selected" : "") + ">" + esc(status === "All statuses" ? status : mathStatusLabel(status)) + "</option>").join("") + '</select></label><label class="field" style="min-width:190px;margin:0"><span class="field-label">Category</span><select id="result-category" class="control-select">' + resultCategories.map(category => '<option' + (category === state.resultCategory ? " selected" : "") + ">" + esc(category) + "</option>").join("") + "</select></label></div>";
-  html += '<div class="panel"><div class="results-table-wrap"><table id="results-table"><thead><tr><th>Page</th><th>Brand / size</th><th>OB</th><th>RB</th><th>CB</th><th>Rate</th><th>Sold</th><th>Amount</th><th>Status</th><th>Reason</th><th></th></tr></thead><tbody>';
+  html += '<div class="panel"><div class="results-table-wrap"><table id="results-table"><thead><tr><th>Page</th><th>Brand / size</th><th>OB</th><th>RB</th><th>CB</th><th>Government rate</th><th>Sold</th><th>Sales amount (written / calculated)</th><th>Stock in shop (CB × rate)</th><th>Status</th><th>Reason</th><th></th></tr></thead><tbody>';
   html += report.rows.length ? report.rows.map(row => {
     const visibleStatus = row.displayStatus || row.automaticStatus || "NEEDS INPUT";
     const explanation = visibleStatus === "MATH MATCH" ? "—" : [row.explanation, row.reviewNotes?.length ? "Reading note: " + row.reviewNotes.join("; ") : ""].filter(Boolean).join(" ");
     const rowClass = visibleStatus === "MATH MISMATCH" ? "calculation-error-row" : "";
     const fixAction = visibleStatus === "MATH MATCH" ? "" : '<button class="link-button" data-open-row="' + esc(row.id) + '" data-open-page="' + row.pageNumber + '">Review row</button>';
     const product = esc(row.brand) + (row.size ? ' · ' + esc(row.size) : row.matchedRateSize ? ' · ' + esc(row.matchedRateSize) : "");
-    const rateText = row.governmentRate != null ? money(row.governmentRate) : money(row.rate);
-    return '<tr class="' + rowClass + '" data-result-row data-status="' + esc(visibleStatus) + '" data-category="' + esc(row.category || "Unassigned") + '" data-brand="' + esc(row.brand) + '"><td>' + row.pageNumber + '</td><td><div class="table-main">' + product + '</div></td><td>' + esc(row.ob ?? "—") + '</td><td>' + esc(row.rb ?? "—") + '</td><td>' + esc(row.cb ?? "—") + '</td><td>' + rateText + '</td><td>' + esc(row.sold ?? "—") + '</td><td>' + money(row.amount) + '</td><td>' + pill(mathStatusLabel(visibleStatus)) + '</td><td class="result-explanation">' + esc(explanation) + '</td><td>' + fixAction + '</td></tr>';
-  }).join("") : '<tr><td colspan="11" class="table-empty">No brands were read yet. New uploads start reading automatically.</td></tr>';
+    const rateText = row.governmentRate != null ? money(row.governmentRate) : "—";
+    const salesAmount = '<strong>' + money(row.amount) + '</strong><div class="table-sub">calculated: ' + money(row.expectedAmount) + '</div>';
+    return '<tr class="' + rowClass + '" data-result-row data-status="' + esc(visibleStatus) + '" data-category="' + esc(row.category || "Unassigned") + '" data-brand="' + esc(row.brand) + '"><td>' + row.pageNumber + '</td><td><div class="table-main">' + product + '</div></td><td>' + esc(row.ob ?? "—") + '</td><td>' + esc(row.rb ?? "—") + '</td><td>' + esc(row.cb ?? "—") + '</td><td>' + rateText + '</td><td>' + esc(row.sold ?? "—") + '</td><td>' + salesAmount + '</td><td>' + money(row.stockValue) + '</td><td>' + pill(mathStatusLabel(visibleStatus)) + '</td><td class="result-explanation">' + esc(explanation) + '</td><td>' + fixAction + '</td></tr>';
+  }).join("") : '<tr><td colspan="12" class="table-empty">No brands were read yet. New uploads start reading automatically.</td></tr>';
   html += "</tbody></table></div></div>";
   content.innerHTML = html;
   applyResultFilters();
@@ -701,6 +704,22 @@ content.addEventListener("click", async event => {
     if (button.hasAttribute("data-back-results")) { state.resultDocId = state.verifyDocId; return nav("results"); }
     if (button.dataset.reviewDoc) { state.verifyDocId = button.dataset.reviewDoc; return nav("verify"); }
     if (button.dataset.extract) return startExtraction(button.dataset.extract);
+    if (button.dataset.deleteDocument) {
+      const doc = state.documents.find(item => item.id === button.dataset.deleteDocument);
+      if (!doc) return;
+      const extra = doc.isReference ? " The original reference PDF file will be kept." : "";
+      if (!confirm('Delete "' + doc.filename + '" and its saved page checks and reports? This cannot be undone.' + extra)) return;
+      const result = await api("/api/documents/" + encodeURIComponent(doc.id), { method: "DELETE" });
+      state.autoReadQueue = state.autoReadQueue.filter(file => file.id !== doc.id);
+      saveAutoReadQueue(state.currentJob?.autoRead ? state.currentJob.documentId : "");
+      if (state.verifyDocId === doc.id) state.verifyDocId = "";
+      if (state.resultDocId === doc.id) state.resultDocId = "";
+      state.calculatedDocId = "";
+      await refreshWorkspace();
+      const reportNote = result.reportsDeleted ? " Also deleted " + result.reportsDeleted + " saved report(s)." : "";
+      toast("PDF removed from the website." + reportNote);
+      return render();
+    }
     if (button.dataset.page) { state.verifyPage = Number(button.dataset.page); state.selectedEntry = ""; return render(); }
     if (button.dataset.entryCard) { state.selectedEntry = button.dataset.entryCard; return updateHighlight(); }
     if (button.dataset.confirmPageTotal) return savePageTotalOverride(Number(button.dataset.confirmPageTotal), true);

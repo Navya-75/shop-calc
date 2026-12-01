@@ -19,7 +19,8 @@ function openDatabase(filename) {
     "CREATE INDEX IF NOT EXISTS entries_doc_idx ON entries(document_id,page_number);\n" +
     "CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,username TEXT NOT NULL COLLATE NOCASE UNIQUE,password_salt TEXT NOT NULL,password_hash TEXT NOT NULL,created_at TEXT NOT NULL);\n" +
     "CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id),report_date TEXT,source_filename TEXT NOT NULL,rate_version_id INTEGER NOT NULL REFERENCES rate_versions(id),rates_snapshot_json TEXT NOT NULL,report_json TEXT NOT NULL,created_at TEXT NOT NULL);\n" +
-    "CREATE TABLE IF NOT EXISTS import_previews(id TEXT PRIMARY KEY,data_json TEXT NOT NULL,created_at TEXT NOT NULL);");
+    "CREATE TABLE IF NOT EXISTS import_previews(id TEXT PRIMARY KEY,data_json TEXT NOT NULL,created_at TEXT NOT NULL);\n" +
+    "CREATE TABLE IF NOT EXISTS deleted_reference_documents(stored_path TEXT PRIMARY KEY,deleted_at TEXT NOT NULL);");
   const pageColumns = db.prepare("PRAGMA table_info(pages)").all().map(column => column.name);
   if (!pageColumns.includes("page_total_override")) db.exec("ALTER TABLE pages ADD COLUMN page_total_override TEXT");
   return db;
@@ -70,6 +71,7 @@ function seedRateWorkbook(db, workbook) {
 }
 
 function seedDocument(db, { filename, path, isReference = true, documentType = "unknown", pageCount = 0 }) {
+  if (isReferenceDeleted(db, path)) return null;
   const found = db.prepare("SELECT id FROM documents WHERE stored_path=?").get(path);
   if (found) return found.id;
   const id = crypto.randomUUID();
@@ -77,6 +79,30 @@ function seedDocument(db, { filename, path, isReference = true, documentType = "
   db.prepare("INSERT INTO documents(id,filename,stored_path,is_reference,document_type,upload_date,page_count,status,rate_version_id) VALUES(?,?,?,?,?,?,?,?,?)")
     .run(id, filename, path, isReference ? 1 : 0, documentType, now(), pageCount, "AWAITING OCR", versionId);
   return id;
+}
+
+function isReferenceDeleted(db, storedPath) {
+  return Boolean(db.prepare("SELECT 1 FROM deleted_reference_documents WHERE stored_path=?").get(storedPath));
+}
+
+function deleteDocument(db, id) {
+  const document = getDocument(db, id);
+  if (!document) return null;
+  const reportCount = Number(db.prepare("SELECT COUNT(*) AS count FROM reports WHERE document_id=?").get(id).count);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (document.isReference) {
+      db.prepare("INSERT INTO deleted_reference_documents(stored_path,deleted_at) VALUES(?,?) ON CONFLICT(stored_path) DO NOTHING")
+        .run(document.stored_path, now());
+    }
+    db.prepare("DELETE FROM reports WHERE document_id=?").run(id);
+    db.prepare("DELETE FROM documents WHERE id=?").run(id);
+    db.exec("COMMIT");
+    return { document, reportCount };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 function updateDocumentRateVersion(db, id, versionId) {
@@ -213,7 +239,7 @@ function getReport(db, id) {
 
 module.exports = {
   openDatabase, getMeta, setMeta, addRateVersion, listRates, seedRateWorkbook, seedDocument,
-  listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, updatePageTotalOverride, listEntries, updateEntry,
+  listDocuments, getDocument, deleteDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, updatePageTotalOverride, listEntries, updateEntry,
   setDocumentStatus, getFormulaSettings, saveFormulaSettings, saveReport, listReports, getReport, now, parseJson,
 };
 

@@ -5,7 +5,7 @@ const http = require("node:http");
 const { createReadStream } = require("node:fs");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
-const { openDatabase, getMeta, setMeta, addRateVersion, listRates, seedRateWorkbook, seedDocument, listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, updatePageTotalOverride, listEntries, updateEntry, setDocumentStatus, getFormulaSettings, saveFormulaSettings, saveReport, listReports, getReport, now } = require("./server/lib/db");
+const { openDatabase, getMeta, setMeta, addRateVersion, listRates, seedRateWorkbook, seedDocument, listDocuments, getDocument, deleteDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, updatePageTotalOverride, listEntries, updateEntry, setDocumentStatus, getFormulaSettings, saveFormulaSettings, saveReport, listReports, getReport, now } = require("./server/lib/db");
 const { importWorkbook, exportWorkbook } = require("./server/lib/workbook");
 const { pageCount, renderPage } = require("./server/lib/pdf");
 const { readRegisterPage, ocrConfiguration } = require("./server/lib/ocr");
@@ -152,6 +152,10 @@ function allowedDocumentPath(document) {
   const inData = resolved.toLowerCase().startsWith(DATA.toLowerCase() + path.sep.toLowerCase());
   if (!inProject && !inData) throw fail("The saved PDF path is outside the local website folder.", 403);
   return resolved;
+}
+function pathIsInside(candidate, directory) {
+  const relative = path.relative(path.resolve(directory), path.resolve(candidate));
+  return Boolean(relative && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
 }
 function getEntryForId(id) {
   for (const document of listDocuments(db)) {
@@ -437,6 +441,25 @@ async function handle(request, response) {
     }
     if (method === "GET" && pathname === "/api/documents") {
       json(response, 200, listDocuments(db));
+      return;
+    }
+    const deleteDocumentMatch = pathname.match(/^\/api\/documents\/([^/]+)$/);
+    if (method === "DELETE" && deleteDocumentMatch) {
+      const document = getDocument(db, deleteDocumentMatch[1]);
+      if (!document) throw fail("PDF not found.", 404);
+      const activeJob = Array.from(JOBS.values()).find(job => job.documentId === document.id && job.status === "running");
+      if (activeJob) throw fail("Wait for this PDF to finish reading before deleting it.", 409);
+      const deleted = deleteDocument(db, document.id);
+      if (!deleted) throw fail("PDF not found.", 404);
+      try {
+        const pageCache = path.resolve(PAGES, document.id);
+        if (pathIsInside(pageCache, PAGES)) await fs.rm(pageCache, { recursive: true, force: true });
+        const sourcePath = path.resolve(document.stored_path);
+        if (!document.isReference && pathIsInside(sourcePath, UPLOADS)) await fs.rm(sourcePath, { force: true });
+      } catch (error) {
+        console.warn("Could not remove all files for deleted PDF " + document.filename + ": " + error.message);
+      }
+      json(response, 200, { deleted: true, reportsDeleted: deleted.reportCount, referenceOriginalKept: document.isReference });
       return;
     }
     if (method === "POST" && pathname === "/api/uploads") {
