@@ -295,12 +295,10 @@ function verifyCard(entry, rotation) {
     ["cb", "CB"], ["rate", "Written rate"], ["sold", "Sold"], ["amount", "Written amount"],
   ];
   const inputs = fields.map(([key, label]) => '<div class="verify-field"><label for="' + entry.id + "-" + key + '">' + label + '</label><input id="' + entry.id + "-" + key + '" name="' + key + '" value="' + esc(row[key] ?? "") + '" autocomplete="off"></div>').join("");
-  const normalizedSize = normalizeUiSize(row.size);
-  const matchingRates = state.rates.filter(rate => normalizeUiSize(rate.size) === normalizedSize);
-  const candidates = matchingRates.length ? matchingRates : state.rates;
   const selectedId = row.rateItemId || findExactRateId(row);
-  const rateOptions = '<option value="">Choose the matching approved rate</option>' + candidates.map(rate => '<option value="' + rate.id + '"' + (Number(selectedId) === Number(rate.id) ? " selected" : "") + ">" + esc(rate.name + " · " + rate.size + " · ₹" + rate.rate) + "</option>").join("");
-  const rateSelect = '<div class="verify-field"><label>Approved rate match</label><select name="rateItemId">' + rateOptions + "</select></div>";
+  const selectedRate = state.rates.find(rate => rate.approved && Number(rate.id) === Number(selectedId));
+  const selectedRateText = selectedRate ? selectedRate.name + " · " + selectedRate.size + " · ₹" + selectedRate.rate : "No approved rate matched yet.";
+  const rateSelect = '<div class="verify-field rate-match-field" data-rate-match><label>Find approved government rate</label><input class="control-input" type="search" data-rate-search placeholder="Search brand or size" autocomplete="off"><input type="hidden" name="rateItemId" value="' + esc(selectedRate?.id || "") + '"><div class="rate-match-selected" data-rate-match-selected>' + esc(selectedRateText) + '</div><div class="rate-match-results" data-rate-match-results hidden></div><button class="link-button" type="button" data-clear-rate-match>Clear rate match</button><small class="muted">Rate matching is optional. Save the handwriting values now and match a rate later if needed.</small></div>';
   const isMismatch = entry.result?.automaticStatus === "MISMATCH";
   const needsInput = entry.result?.automaticStatus === "NEEDS INPUT";
   const note = (entry.reviewNotes || []).length && (isMismatch || needsInput) ? '<div class="notice warning" style="margin:12px 0 0">Check reading: ' + esc(entry.reviewNotes.join("; ")) + "</div>" : "";
@@ -312,7 +310,26 @@ function verifyCard(entry, rotation) {
   return '<article class="verify-card ' + (state.selectedEntry === entry.id ? "selected" : "") + '" data-entry-card="' + entry.id + '" data-rotation="' + rotation + '">' +
     '<div class="verify-card-head"><strong>' + esc(row.brand || "Brand needs review") + " · " + esc(row.size || "Size unclear") + '</strong>' + sourceLabel + pill(mathStatusLabel(entry.result?.automaticStatus || entry.status)) + "</div>" +
     '<div class="verify-card-body">' + note + checkNote + '<details class="correction-details"' + (selected ? " open" : "") + '><summary>Correct a misread value</summary><form data-entry-form="' + entry.id + '"><div class="verify-fields">' + inputs + rateSelect + "</div>" +
-    '<div class="verify-actions"><button class="button button-primary button-small" type="submit">Save and recalculate</button></div></form></details></div>' + box + "</article>";
+    '<div class="verify-actions"><button class="button button-primary button-small" type="submit">Save values and check</button></div></form></details></div>' + box + "</article>";
+}
+function renderRateMatchOptions(input) {
+  const container = input.closest("[data-rate-match]");
+  const results = container?.querySelector("[data-rate-match-results]");
+  if (!results) return;
+  const query = normalizeUiBrand(input.value) || normalizeUiSize(input.value).replace(/[^A-Z0-9]/g, "");
+  if (query.length < 2) {
+    results.innerHTML = '<div class="rate-match-empty">Type at least 2 letters to search.</div>';
+    results.hidden = false;
+    return;
+  }
+  const enteredSize = normalizeUiSize(input.closest("[data-entry-form]")?.querySelector('[name="size"]')?.value || "");
+  const matches = state.rates.filter(rate => rate.approved && (normalizeUiBrand(rate.name).includes(query) || normalizeUiSize(rate.size).replace(/[^A-Z0-9]/g, "").includes(query)))
+    .sort((left, right) => Number(normalizeUiSize(right.size) === enteredSize) - Number(normalizeUiSize(left.size) === enteredSize) || left.name.localeCompare(right.name))
+    .slice(0, 15);
+  results.innerHTML = matches.length
+    ? matches.map(rate => '<button class="rate-match-option" type="button" data-match-rate-choice="' + rate.id + '"><span>' + esc(rate.name + " · " + rate.size + " · ₹" + rate.rate) + '</span><strong>Match</strong></button>').join("")
+    : '<div class="rate-match-empty">No approved rates found. You can still save the values.</div>';
+  results.hidden = false;
 }
 function normalizeUiSize(value) {
   const text = String(value || "").toUpperCase().replace(/\s/g, "");
@@ -679,6 +696,7 @@ content.addEventListener("change", async event => {
 });
 let searchTimer;
 content.addEventListener("input", event => {
+  if (event.target.matches("[data-rate-search]")) renderRateMatchOptions(event.target);
   if (event.target.id === "rate-search") {
     state.rateSearch = event.target.value; state.ratePage = 1;
     clearTimeout(searchTimer);
@@ -704,6 +722,25 @@ content.addEventListener("click", async event => {
     if (button.hasAttribute("data-back-results")) { state.resultDocId = state.verifyDocId; return nav("results"); }
     if (button.dataset.reviewDoc) { state.verifyDocId = button.dataset.reviewDoc; return nav("verify"); }
     if (button.dataset.extract) return startExtraction(button.dataset.extract);
+    if (button.dataset.matchRateChoice) {
+      const container = button.closest("[data-rate-match]");
+      const rate = state.rates.find(item => Number(item.id) === Number(button.dataset.matchRateChoice));
+      if (!container || !rate) return;
+      container.querySelector('[name="rateItemId"]').value = rate.id;
+      container.querySelector("[data-rate-match-selected]").textContent = rate.name + " · " + rate.size + " · ₹" + rate.rate;
+      container.querySelector("[data-rate-search]").value = "";
+      container.querySelector("[data-rate-match-results]").hidden = true;
+      return;
+    }
+    if (button.hasAttribute("data-clear-rate-match")) {
+      const container = button.closest("[data-rate-match]");
+      if (!container) return;
+      container.querySelector('[name="rateItemId"]').value = "";
+      container.querySelector("[data-rate-match-selected]").textContent = "No approved rate matched yet.";
+      container.querySelector("[data-rate-search]").value = "";
+      container.querySelector("[data-rate-match-results]").hidden = true;
+      return;
+    }
     if (button.dataset.deleteDocument) {
       const doc = state.documents.find(item => item.id === button.dataset.deleteDocument);
       if (!doc) return;
@@ -831,7 +868,10 @@ content.addEventListener("submit", async event => {
       return;
     }
   } catch (error) {
-    if (event.submitter) { event.submitter.disabled = false; event.submitter.textContent = "Save and recalculate"; }
+    if (event.submitter) {
+      event.submitter.disabled = false;
+      event.submitter.textContent = event.target.matches("[data-entry-form]") ? "Save values and check" : "Save and recalculate";
+    }
     toast(error.message, true);
   }
 });

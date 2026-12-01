@@ -163,6 +163,15 @@ tbody tr:hover { background: var(--surface-2); }
 .verify-card-body { padding: 17px 18px; }
 .verify-fields { display: grid; grid-template-columns: repeat(4,minmax(100px,1fr)); gap: 10px; }
 .verify-field { display: grid; gap: 5px; }
+.rate-match-field { grid-column: 1 / -1; min-width: 0; }
+.rate-match-selected { color: var(--wine-deep); font-size: 14px; font-weight: 650; }
+.rate-match-results { max-height: 230px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.rate-match-results[hidden] { display: none; }
+.rate-match-option { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left; cursor: pointer; font-size: 14px; }
+.rate-match-option:last-child { border-bottom: 0; }
+.rate-match-option:hover { background: var(--wine-soft); }
+.rate-match-option strong { color: var(--wine); }
+.rate-match-empty { padding: 12px; color: var(--muted); font-size: 14px; }
 .verify-field label { font-size: 14px; font-weight: 700; color: var(--muted); }
 .verify-field input, .verify-field select { min-width: 0; width: 100%; min-height: 48px; border: 1px solid #cfc7ce; border-radius: 9px; background: var(--surface); color: var(--ink); padding: 8px 10px; }
 .verify-actions { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
