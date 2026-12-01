@@ -200,6 +200,8 @@ function putPageError(documentId, pageNumber, message) {
 async function startOcrJob(documentId) {
   const document = getDocument(db, documentId);
   if (!document) throw fail("This PDF could not be found.", 404);
+  const active = Array.from(JOBS.values()).find(job => job.documentId === documentId && job.status === "running");
+  if (active) return active;
   const ocr = ocrConfiguration();
   if (!ocr.configured) {
     const setup = process.env.NODE_ENV === "production"
@@ -211,7 +213,7 @@ async function startOcrJob(documentId) {
   const rates = listRates(db);
   if (rates.version) updateDocumentRateVersion(db, document.id, rates.version.id);
   const id = crypto.randomUUID();
-  const job = { id, documentId, filename: document.filename, status: "running", current: 0, currentPages: [], total: document.page_count, completed: 0, failures: [], startedAt: now() };
+  const job = { id, documentId, filename: document.filename, status: "running", current: 0, currentPages: [], total: document.page_count, completed: 0, failures: [], retrying: false, automaticRetries: 0, startedAt: now() };
   JOBS.set(id, job);
   setDocumentStatus(db, documentId, "READING PAGES");
   runOcrJob(job, document, ocr).catch(error => {
@@ -221,52 +223,74 @@ async function startOcrJob(documentId) {
 }
 async function runOcrJob(job, document, ocr) {
   const filename = allowedDocumentPath(document);
-  let succeeded = 0;
-  for (let firstPage = 1; firstPage <= document.page_count; firstPage += OCR_PAGE_BATCH_SIZE) {
-    const pageNumbers = Array.from({ length: Math.min(OCR_PAGE_BATCH_SIZE, document.page_count - firstPage + 1) }, (_, index) => firstPage + index);
-    job.current = firstPage;
-    job.currentPages = pageNumbers;
-    const results = await Promise.all(pageNumbers.map(async pageNumber => {
-      const stored = getPage(db, document.id, pageNumber);
-      if (stored?.status === "DONE") return { pageNumber, succeeded: true };
-      try {
-        const imagePath = await renderPage(filename, document.id, pageNumber, PAGES, stored?.rotation || 0, ROTATE_SCRIPT);
-        const image = await fs.readFile(imagePath);
-        const extraction = await readRegisterPage(image, { filename: document.filename, pageNumber, model: ocr.model });
-        upsertPageExtraction(db, document.id, pageNumber, extraction);
-        return { pageNumber, succeeded: true };
-      } catch (error) {
-        const message = String(error.message || "Page could not be read").slice(0, 500);
-        putPageError(document.id, pageNumber, message);
-        return {
-          pageNumber,
-          succeeded: false,
-          failure: { pageNumber, message },
-          stopRemaining: error.code === "OCR_QUOTA_EXHAUSTED" || error.code === "OCR_TEMPORARY_UNAVAILABLE",
-        };
+  const succeededPages = new Set();
+  const attemptedPages = new Set();
+  const failureByPage = new Map();
+  let retryPass = false;
+  do {
+    retryPass = false;
+    for (let firstPage = 1; firstPage <= document.page_count; firstPage += OCR_PAGE_BATCH_SIZE) {
+      const pageNumbers = Array.from({ length: Math.min(OCR_PAGE_BATCH_SIZE, document.page_count - firstPage + 1) }, (_, index) => firstPage + index);
+      job.current = firstPage;
+      job.currentPages = pageNumbers;
+      const results = await Promise.all(pageNumbers.map(async pageNumber => {
+        const stored = getPage(db, document.id, pageNumber);
+        if (stored?.status === "DONE") return { pageNumber, succeeded: true };
+        try {
+          const imagePath = await renderPage(filename, document.id, pageNumber, PAGES, stored?.rotation || 0, ROTATE_SCRIPT);
+          const image = await fs.readFile(imagePath);
+          const extraction = await readRegisterPage(image, { filename: document.filename, pageNumber, model: ocr.model });
+          upsertPageExtraction(db, document.id, pageNumber, extraction);
+          return { pageNumber, succeeded: true };
+        } catch (error) {
+          const message = String(error.message || "Page could not be read").slice(0, 500);
+          putPageError(document.id, pageNumber, message);
+          return {
+            pageNumber,
+            succeeded: false,
+            failure: { pageNumber, message },
+            stopRemaining: error.code === "OCR_QUOTA_EXHAUSTED" || error.code === "OCR_TEMPORARY_UNAVAILABLE",
+            retryable: error.code === "OCR_TEMPORARY_UNAVAILABLE",
+          };
+        }
+      }));
+      for (const result of results) {
+        attemptedPages.add(result.pageNumber);
+        if (result.succeeded) {
+          succeededPages.add(result.pageNumber);
+          failureByPage.delete(result.pageNumber);
+        }
+        if (result.failure) failureByPage.set(result.pageNumber, result.failure);
       }
-    }));
-    job.completed += results.length;
-    for (const result of results) {
-      if (result.succeeded) succeeded++;
-      if (result.failure) job.failures.push(result.failure);
-    }
-    const stop = results.find(result => result.stopRemaining);
-    if (stop) {
-      const skippedMessage = stop.failure.message + " Remaining unread pages were not sent. Retry later; pages already read will be kept. Calculation checks run locally.";
-      for (let skippedPage = firstPage + pageNumbers.length; skippedPage <= document.page_count; skippedPage++) {
-        putPageError(document.id, skippedPage, skippedMessage);
-        job.failures.push({ pageNumber: skippedPage, message: skippedMessage });
+      job.completed = attemptedPages.size;
+      job.failures = Array.from(failureByPage.values());
+      const stop = results.find(result => result.stopRemaining);
+      if (stop) {
+        if (stop.retryable && job.automaticRetries < 1) {
+          job.automaticRetries++;
+          job.retrying = true;
+          job.currentPages = [];
+          await new Promise(resolve => setTimeout(resolve, 10_000));
+          job.retrying = false;
+          retryPass = true;
+          break;
+        }
+        const skippedMessage = stop.failure.message + " Remaining unread pages were not sent. Retry later; pages already read will be kept. Calculation checks run locally.";
+        for (let skippedPage = firstPage + pageNumbers.length; skippedPage <= document.page_count; skippedPage++) {
+          putPageError(document.id, skippedPage, skippedMessage);
+          failureByPage.set(skippedPage, { pageNumber: skippedPage, message: skippedMessage });
+        }
+        job.failures = Array.from(failureByPage.values());
+        job.completed = document.page_count;
+        break;
       }
-      job.completed = document.page_count;
-      break;
     }
-  }
+  } while (retryPass);
   job.currentPages = [];
-  if (succeeded > 0) {
+  if (succeededPages.size > 0) {
     setDocumentStatus(db, document.id, "AWAITING VERIFICATION", job.failures.length ? job.failures.map(item => "Page " + item.pageNumber + ": " + item.message).join("; ") : null);
     job.status = job.failures.length ? "partial" : "done";
-    if (job.failures.length) job.error = succeeded + " page(s) read; " + job.failures.length + " page(s) need attention. " + job.failures[0].message;
+    if (job.failures.length) job.error = succeededPages.size + " page(s) read; " + job.failures.length + " page(s) need attention. " + job.failures[0].message;
   } else {
     setDocumentStatus(db, document.id, "OCR ERROR", job.failures.map(item => "Page " + item.pageNumber + ": " + item.message).join("; "));
     job.status = "error";
@@ -574,6 +598,10 @@ async function handle(request, response) {
       }
     }
     const jobMatch = pathname.match(/^\/api\/jobs\/([^/]+)$/);
+    if (method === "GET" && pathname === "/api/jobs/active") {
+      json(response, 200, Array.from(JOBS.values()).filter(job => job.status === "running"));
+      return;
+    }
     if (method === "GET" && jobMatch) {
       const job = JOBS.get(jobMatch[1]);
       if (!job) throw fail("This page-reading job is no longer available.", 404);

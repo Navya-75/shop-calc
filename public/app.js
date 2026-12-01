@@ -27,6 +27,7 @@ const state = {
   currentPageData: null,
   pageRotation: 0,
   currentJob: null,
+  autoReadQueue: [],
   preview: null,
   toastTimer: null,
 };
@@ -140,6 +141,16 @@ function jobPageLabel(job) {
   const pages = Array.isArray(job.currentPages) && job.currentPages.length ? job.currentPages : [job.current];
   return pages.length > 1 ? "pages " + pages.join(", ") : "page " + pages[0];
 }
+function saveAutoReadQueue(activeDocumentId = "") {
+  const ids = activeDocumentId ? [activeDocumentId, ...state.autoReadQueue.map(file => file.id)] : state.autoReadQueue.map(file => file.id);
+  try { sessionStorage.setItem("wine-shop-auto-read-queue", JSON.stringify([...new Set(ids)])); } catch {}
+}
+function restoreAutoReadQueue() {
+  try {
+    const ids = JSON.parse(sessionStorage.getItem("wine-shop-auto-read-queue") || "[]");
+    return Array.isArray(ids) ? ids.map(id => state.documents.find(file => file.id === id)).filter(Boolean) : [];
+  } catch { return []; }
+}
 async function render() {
   $("#page-title").textContent = titles[state.route] || "Dashboard";
   try {
@@ -190,7 +201,7 @@ function metric(label, value, note, kind = "") {
 
 function renderUpload() {
   const docs = state.documents;
-  let html = heading("Add daily register PDFs", "Choose one or more scanned PDFs. Each original file is kept intact. You can read the handwriting after upload.");
+  let html = heading("Add daily register PDFs", "Choose scanned PDFs and save them. The website starts reading the pages automatically.");
   if (!state.dashboard.ocrConfigured) html += '<div class="notice warning">Automatic reading is not set up. Ask the site manager to connect the handwriting service; users do not need to enter the register values by hand.</div>';
   html += '<form id="upload-form" class="panel"><div class="panel-body"><label class="drop-zone" id="drop-zone" for="pdf-files"><div class="drop-icon">↑</div><h2>Choose PDF files</h2><p>You can select several files at once. PDF files only.</p><span class="button button-primary">Browse PDFs</span><input class="upload-input" type="file" id="pdf-files" accept="application/pdf,.pdf" multiple></label><div id="selected-files" class="file-list"></div><div class="toolbar" style="margin:18px 0 0"><button class="button button-primary" type="submit">Save selected PDFs</button><span class="muted">Original files are not changed.</span></div></div></form>';
   html += '<section class="panel" style="margin-top:20px"><div class="panel-header"><h2>PDFs available</h2><span>' + docs.length + " files</span></div><div class=\"table-wrap\"><table><thead><tr><th>PDF file</th><th>Pages</th><th>Register date</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>";
@@ -238,11 +249,11 @@ async function renderVerify() {
   state.currentPageData = pageData.page;
   state.pageRotation = pageData.rotation || 0;
   let html = heading("Automatic register check", "The app checks every brand and page total. Only open a red mismatch or a value marked NEEDS INPUT.");
-  const readAction = doc.entryCount > 0 || doc.status === "AWAITING VERIFICATION" ? "Retry unread pages" : "Read all pages";
-  html += '<div class="toolbar"><label class="field" style="min-width:300px;margin:0"><span class="field-label">PDF file</span><select class="control-select" id="verify-document">' + docOptions(doc.id) + '</select></label><button class="button button-primary" data-extract="' + esc(doc.id) + '">↗ &nbsp; ' + readAction + '</button>';
+  const readAction = documentJobRunning ? "Reading pages…" : doc.entryCount > 0 || doc.status === "AWAITING VERIFICATION" ? "Retry unread pages" : "Read all pages";
+  html += '<div class="toolbar"><label class="field" style="min-width:300px;margin:0"><span class="field-label">PDF file</span><select class="control-select" id="verify-document">' + docOptions(doc.id) + '</select></label><button class="button button-primary" data-extract="' + esc(doc.id) + '"' + (documentJobRunning ? " disabled" : "") + '>↗ &nbsp; ' + readAction + '</button>';
   html += '<span class="spacer"></span><span>' + doc.pageCount + " pages · " + esc(doc.filename) + "</span></div>";
   html += '<div class="toolbar page-navigation"><button class="button button-secondary button-small" data-back-results>← Calculation results</button><button class="button button-secondary button-small" data-page="' + Math.max(1, pageNumber - 1) + '"' + (pageNumber <= 1 ? " disabled" : "") + '>← Previous page</button><span class="muted">Page ' + pageNumber + ' of ' + pageCount + '</span><button class="button button-secondary button-small" data-page="' + Math.min(pageCount, pageNumber + 1) + '"' + (pageNumber >= pageCount ? " disabled" : "") + '>Next page →</button></div>';
-  if (state.currentJob && state.currentJob.status === "running") html += '<div id="job-progress" class="notice">Reading ' + esc(state.currentJob.filename || state.documents.find(item => item.id === state.currentJob.documentId)?.filename || "PDF") + ": " + esc(jobPageLabel(state.currentJob)) + " of " + state.currentJob.total + "… " + state.currentJob.completed + " completed.</div>";
+  if (state.currentJob && state.currentJob.status === "running") html += '<div id="job-progress" class="notice">' + (state.currentJob.retrying ? "The handwriting service is busy. Retrying unread pages automatically…" : "Reading " + esc(state.currentJob.filename || state.documents.find(item => item.id === state.currentJob.documentId)?.filename || "PDF") + ": " + esc(jobPageLabel(state.currentJob)) + " of " + state.currentJob.total + "… " + state.currentJob.completed + " completed.") + "</div>";
   html += '<div class="notice">Stock check: OB + RB − Sold = CB. Sales amount = Sold × government rate. Page 8 contains the final cash total.</div>';
   html += '<div class="page-tabs">';
   for (let p = 1; p <= pageCount; p++) html += '<button class="page-tab ' + (p === pageNumber ? "active" : "") + (p === 8 ? " page-tab-total" : "") + '" data-page="' + p + '"' + (p === 8 ? ' title="Totals and cash page"' : "") + '>' + (p === 8 ? "8 · TOTALS" : p) + "</button>";
@@ -253,18 +264,18 @@ async function renderVerify() {
   html += "</div>";
   if (pageNumber === 8) html += cashSummaryForm(pageData.page || {});
   if (!pageData.page) {
-    html += '<div class="panel empty-state"><h2>This page has not been read yet</h2><p>Choose “Read all pages” above to transcribe this page and check its calculations.</p></div>';
+    html += '<div class="panel empty-state"><h2>This page has not been read yet</h2><p>New uploads start reading automatically. Use the button above only to retry an older unread PDF.</p></div>';
   } else if (!pageData.page.entries.length) {
     const pageError = (pageData.page.pageNotes || []).join("; ");
     const isOcrError = pageData.page.status === "OCR ERROR";
     const freeLimit = /free-tier request limit|quota|resource_exhausted/i.test(pageError);
-    const temporarilyBusy = /temporarily busy|high demand|still busy/i.test(pageError);
+    const temporarilyBusy = /temporarily busy|high demand|still busy|did not respond|timeout/i.test(pageError);
     const explanation = isOcrError
       ? freeLimit
-        ? "Google’s free-tier request limit was reached. No calculation is reported for this page yet. Wait for the limit to reset, then choose “Read all pages” again; already-read pages will be kept."
+        ? "Google’s free-tier request limit was reached. No calculation is reported for this page yet. Wait for the limit to reset, then choose “Retry unread pages” once; already-read pages will be kept."
         : temporarilyBusy
-          ? "Google’s handwriting service is temporarily busy. Wait a little and choose “Read all pages” again; already-read pages will be kept, and only unread pages will be retried."
-          : "No values were transcribed, so a calculation cannot be checked yet. Choose “Read all pages” again later; already-read pages will be kept."
+          ? "Google’s handwriting service stayed busy after an automatic retry. Already-read pages are kept. Wait a little, then choose “Retry unread pages” once."
+          : "No values were transcribed, so a calculation cannot be checked yet. New uploads are read automatically; choose “Retry unread pages” only if this older PDF still has unread pages."
       : "Use the original image to check whether this page is a summary, an invoice, or a blank register page.";
     html += '<div class="panel empty-state"><h2>' + (isOcrError ? "This page could not be read" : "No product rows were recognized on this page") + "</h2><p>" + esc(explanation) + "</p>" + (pageError ? '<p class="muted">Service detail: ' + esc(pageError) + "</p>" : "") + "</div>";
   } else {
@@ -418,7 +429,7 @@ async function renderResults() {
   if (!state.resultDocId && state.documents.length) state.resultDocId = defaultRegisterDocumentId();
   let html = heading("Register check results", "Automatic checks for every brand, every page total, and the final cash total.");
   if (!state.resultDocId) {
-    content.innerHTML = html + '<div class="panel empty-state"><h2>No PDF results yet</h2><p>Upload a daily register and choose “Read all pages” to see its calculation results.</p><button class="button button-primary" data-go="upload">Upload Daily PDFs</button></div>';
+    content.innerHTML = html + '<div class="panel empty-state"><h2>No PDF results yet</h2><p>Upload a daily register and the website will start reading it automatically.</p><button class="button button-primary" data-go="upload">Upload Daily PDFs</button></div>';
     return;
   }
   const report = await api("/api/documents/" + encodeURIComponent(state.resultDocId) + "/results");
@@ -465,7 +476,7 @@ async function renderResults() {
     const product = esc(row.brand) + (row.size ? ' · ' + esc(row.size) : row.matchedRateSize ? ' · ' + esc(row.matchedRateSize) : "");
     const rateText = row.governmentRate != null ? money(row.governmentRate) : money(row.rate);
     return '<tr class="' + rowClass + '" data-result-row data-status="' + esc(visibleStatus) + '" data-category="' + esc(row.category || "Unassigned") + '" data-brand="' + esc(row.brand) + '"><td>' + row.pageNumber + '</td><td><div class="table-main">' + product + '</div></td><td>' + esc(row.ob ?? "—") + '</td><td>' + esc(row.rb ?? "—") + '</td><td>' + esc(row.cb ?? "—") + '</td><td>' + rateText + '</td><td>' + esc(row.sold ?? "—") + '</td><td>' + money(row.amount) + '</td><td>' + pill(mathStatusLabel(visibleStatus)) + '</td><td class="result-explanation">' + esc(explanation) + '</td><td>' + fixAction + '</td></tr>';
-  }).join("") : '<tr><td colspan="11" class="table-empty">No brands were read. Open the register and choose “Read all pages”.</td></tr>';
+  }).join("") : '<tr><td colspan="11" class="table-empty">No brands were read yet. New uploads start reading automatically.</td></tr>';
   html += "</tbody></table></div></div>";
   content.innerHTML = html;
   applyResultFilters();
@@ -557,18 +568,20 @@ function settingCheck(name, title, detail, checked) {
   return '<label class="checkbox-row"><input type="checkbox" data-setting="' + name + '"' + (checked ? " checked" : "") + '><span><strong>' + esc(title) + '</strong><br><span class="muted">' + esc(detail) + "</span></span></label><div style=\"height:13px\"></div>";
 }
 
-async function startExtraction(documentId) {
+async function startExtraction(documentId, options = {}) {
   try {
     const doc = state.documents.find(item => item.id === documentId);
-    if (doc?.entryCount > 0 && !confirm("This PDF already has read pages. Continue? The app will keep those pages and retry only pages that are still unread.")) return;
-    if (state.verifyDocId !== documentId) state.verifyPage = 1;
+    if (!options.automatic && doc?.entryCount > 0 && !confirm("This PDF already has read pages. Continue? The app will keep those pages and retry only pages that are still unread.")) return;
+    if (!options.automatic) { state.autoReadQueue = []; saveAutoReadQueue(); }
+    else saveAutoReadQueue(documentId);
+    if (state.verifyDocId !== documentId) state.verifyPage = doc?.pageCount >= 8 ? 8 : 1;
     state.verifyDocId = documentId;
     state.resultDocId = documentId;
     state.calculatedDocId = "";
     state.selectedEntry = "";
     const result = await api("/api/documents/" + encodeURIComponent(documentId) + "/extract", { method: "POST" });
-    state.currentJob = { id: result.jobId, documentId, filename: doc?.filename, status: "running", current: 0, currentPages: [], total: result.pageCount, completed: 0 };
-    toast("Started reading the pages. You can continue reviewing while it works.");
+    state.currentJob = { id: result.jobId, documentId, filename: doc?.filename, status: "running", current: 0, currentPages: [], total: result.pageCount, completed: 0, autoQueue: Boolean(options.autoQueue), autoRead: Boolean(options.automatic) };
+    if (!options.automatic) toast("Started reading the pages. You can continue reviewing while it works.");
     pollJob(result.jobId);
     if (state.route !== "verify") nav("verify");
     else render();
@@ -576,19 +589,35 @@ async function startExtraction(documentId) {
 }
 async function pollJob(jobId) {
   try {
+    const context = state.currentJob || {};
     const job = await api("/api/jobs/" + encodeURIComponent(jobId));
-    state.currentJob = job;
+    state.currentJob = { ...job, autoQueue: Boolean(context.autoQueue), autoRead: Boolean(context.autoRead) };
     const progress = state.route === "verify" ? $("#job-progress") : null;
     if (progress) {
-      const filename = job.filename || state.documents.find(item => item.id === job.documentId)?.filename || "PDF";
-      progress.textContent = "Reading " + filename + ": " + jobPageLabel(job) + " of " + job.total + "… " + job.completed + " completed.";
+      if (job.retrying) progress.textContent = "The handwriting service is busy. Retrying unread pages automatically…";
+      else {
+        const filename = job.filename || state.documents.find(item => item.id === job.documentId)?.filename || "PDF";
+        progress.textContent = "Reading " + filename + ": " + jobPageLabel(job) + " of " + job.total + "… " + job.completed + " completed.";
+      }
     }
     if (job.status === "running") return setTimeout(() => pollJob(jobId), 1300);
     state.currentJob = null;
     await refreshWorkspace();
+    const stoppedForService = /quota|free-tier request limit|still busy|temporarily busy|high demand|did not respond/i.test(job.error || "");
+    const queuePaused = Boolean(context.autoQueue && state.autoReadQueue.length && stoppedForService);
+    if (queuePaused) { state.autoReadQueue = []; saveAutoReadQueue(); }
+    if (context.autoQueue && state.autoReadQueue.length && !stoppedForService) {
+      const nextDoc = state.autoReadQueue.shift();
+      saveAutoReadQueue(nextDoc.id);
+      toast("One PDF finished. Starting the next PDF automatically.");
+      return startExtraction(nextDoc.id, { automatic: true, autoQueue: true });
+    }
+    if (context.autoRead) saveAutoReadQueue();
     if (job.status === "done") toast("Reading finished. Automatic math matches and mismatches are on the Results page.");
-    else if (job.status === "partial") toast(job.error || "Some pages could not be read. Check the page notes.", true);
-    else toast(job.error || "Some pages could not be read. Check the page notes.", true);
+    else if (job.status === "partial" || job.status === "error") {
+      const extra = queuePaused ? " Other uploaded PDFs are saved. The service limit or outage prevented the remaining automatic reads." : "";
+      toast((job.error || "Some pages could not be read. Check the page notes.") + extra, true);
+    }
     if (job.status === "done" || job.status === "partial") state.resultDocId = job.documentId;
     if (state.route === "verify" || state.route === "dashboard") render();
   } catch (error) { state.currentJob = null; toast(error.message, true); }
@@ -753,12 +782,16 @@ content.addEventListener("submit", async event => {
       const form = new FormData();
       for (const file of input.files) form.append("pdfs", file);
       const result = await api("/api/uploads", { method: "POST", body: form });
-      await refreshWorkspace(); toast(result.files.length + " PDF file(s) saved.");
+      await refreshWorkspace(); toast(result.files.length + " PDF file(s) saved. Reading will start automatically.");
       state.verifyDocId = result.files[0]?.id || state.verifyDocId;
       const uploadedDoc = state.documents.find(item => item.id === state.verifyDocId);
       state.verifyPage = uploadedDoc?.pageCount >= 8 ? 8 : 1;
       state.resultDocId = result.files[0]?.id || state.resultDocId;
-      return nav("verify");
+      state.autoReadQueue = result.files.slice(1);
+      saveAutoReadQueue(result.files[0]?.id || "");
+      nav("verify");
+      if (result.files[0]) return startExtraction(result.files[0].id, { automatic: true, autoQueue: state.autoReadQueue.length > 0 });
+      return;
     }
     if (event.target.id === "add-rate-form") {
       const fields = Object.fromEntries(new FormData(event.target).entries());
@@ -831,6 +864,20 @@ async function startApp() {
     const data = await api("/api/dashboard");
     state.dashboard = data; state.documents = data.documents; state.rates = data.rates.rows;
     state.rateVersion = data.rates.version; state.reports = data.reports;
+    state.autoReadQueue = restoreAutoReadQueue();
+    const activeJobs = await api("/api/jobs/active");
+    if (activeJobs.length) {
+      const activeDocumentId = activeJobs[0].documentId;
+      const resumedUpload = state.autoReadQueue.some(file => file.id === activeDocumentId);
+      state.autoReadQueue = state.autoReadQueue.filter(file => file.id !== activeDocumentId);
+      saveAutoReadQueue(activeDocumentId);
+      state.currentJob = { ...activeJobs[0], autoQueue: state.autoReadQueue.length > 0, autoRead: resumedUpload };
+      pollJob(activeJobs[0].id);
+    } else if (state.autoReadQueue.length) {
+      const nextDoc = state.autoReadQueue.shift();
+      saveAutoReadQueue(nextDoc.id);
+      startExtraction(nextDoc.id, { automatic: true, autoQueue: true });
+    }
     render();
   } catch (error) {
     content.innerHTML = '<div class="notice error">' + esc(error.message) + "</div>";
