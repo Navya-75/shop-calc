@@ -112,6 +112,9 @@ button { color: inherit; }
 .stock-page-total { display: grid; gap: 3px; text-align: right; }
 .stock-page-total span, .stock-page-total small { color: var(--muted); font-size: 13px; }
 .stock-page-total strong { color: var(--wine); font-size: 21px; }
+.stock-rate-editor { min-width: 190px; }
+.stock-rate-clear { padding: 2px 0; font-size: 12px; }
+.stock-cb-input { min-width: 76px; }
 table { border-collapse: collapse; width: 100%; }
 th { font-size: 14px; font-weight: 700; color: var(--muted); text-align: left; white-space: nowrap; padding: 14px 16px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
 td { padding: 15px 16px; font-size: 15px; border-bottom: 1px solid var(--line); vertical-align: middle; }

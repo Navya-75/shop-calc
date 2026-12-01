@@ -332,6 +332,64 @@ function renderRateMatchOptions(input) {
     : '<div class="rate-match-empty">No approved rates found. You can still save the values.</div>';
   results.hidden = false;
 }
+function renderStockRateOptions(input) {
+  const entryId = input.dataset.stockRateSearch;
+  const container = input.closest("[data-stock-rate-editor]");
+  const results = container?.querySelector("[data-stock-rate-results]");
+  const row = state.report?.rows.find(item => item.id === entryId);
+  if (!results || !row) return;
+  const query = normalizeUiBrand(input.value) || normalizeUiSize(input.value).replace(/[^A-Z0-9]/g, "");
+  if (query.length < 2) {
+    results.innerHTML = '<div class="rate-match-empty">Type at least 2 letters to search.</div>';
+    results.hidden = false;
+    return;
+  }
+  const enteredSize = normalizeUiSize(row.size || "");
+  const matches = state.rates.filter(rate => rate.approved && (normalizeUiBrand(rate.name).includes(query) || normalizeUiSize(rate.size).replace(/[^A-Z0-9]/g, "").includes(query)))
+    .sort((left, right) => Number(normalizeUiSize(right.size) === enteredSize) - Number(normalizeUiSize(left.size) === enteredSize) || left.name.localeCompare(right.name))
+    .slice(0, 15);
+  results.innerHTML = matches.length
+    ? matches.map(rate => '<button class="rate-match-option" type="button" data-stock-rate-choice="' + rate.id + '" data-stock-entry="' + esc(entryId) + '"><span>' + esc(rate.name + " · " + rate.size + " · ₹" + rate.rate) + '</span><strong>Match</strong></button>').join("")
+    : '<div class="rate-match-empty">No approved rates found.</div>';
+  results.hidden = false;
+}
+async function saveStockRow(entryId, button) {
+  const row = state.report?.rows.find(item => item.id === entryId);
+  const cbInput = $('[data-stock-cb="' + CSS.escape(entryId) + '"]');
+  const rateInput = $('[data-stock-rate-id="' + CSS.escape(entryId) + '"]');
+  if (!row || !cbInput || !rateInput) return;
+  const cbText = cbInput.value.trim();
+  const cb = cbText === "" ? null : Number(cbText);
+  if (cb !== null && (!Number.isInteger(cb) || cb < 0)) return toast("CB must be a whole number zero or greater.", true);
+  const fields = {
+    brand: row.brand ?? "",
+    size: row.size ?? "",
+    ob: row.ob ?? null,
+    rb: row.rb ?? null,
+    gb: row.gb ?? null,
+    cb,
+    rate: row.rate ?? null,
+    sold: row.sold ?? null,
+    amount: row.amount ?? null,
+    rateItemId: rateInput.value ? Number(rateInput.value) : null,
+  };
+  button.disabled = true;
+  button.textContent = "Saving…";
+  try {
+    const result = await api("/api/entries/" + encodeURIComponent(entryId) + "/verify", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fields, confirmed: true }),
+    });
+    state.report = result.report;
+    state.calculatedDocId = state.resultDocId;
+    await refreshWorkspace();
+    await render();
+    toast("Brand updated. The stock value has been recalculated.");
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = "Save";
+    toast(error.message, true);
+  }
+}
 function normalizeUiSize(value) {
   const text = String(value || "").toUpperCase().replace(/\s/g, "");
   return ({ Q: "750ML", P: "375ML", N: "180ML", D: "90ML", L: "1000ML", TIN: "500ML" })[text] || text;
@@ -504,7 +562,7 @@ async function renderResults() {
 }
 async function renderStock() {
   if (!state.resultDocId && state.documents.length) state.resultDocId = defaultRegisterDocumentId();
-  let html = heading("Stock in the shop", "Edit a brand’s CB or approved rate below. The stock amount recalculates automatically as CB × rate.");
+  let html = heading("Stock in the shop", "Edit CB or search for an approved rate in each brand row, then save. Stock amount recalculates as CB × rate.");
   if (!state.resultDocId) {
     content.innerHTML = html + '<div class="panel empty-state"><h2>No register PDF yet</h2><p>Upload a register to see the stock value for each brand and page.</p><button class="button button-primary" data-go="upload">Upload Daily PDFs</button></div>';
     return;
@@ -535,13 +593,16 @@ async function renderStock() {
     const subtotalLabel = pageMissing ? "Partial page stock value" : "Page stock value";
     const pageTotal = pageValues.length ? money(pageCents / 100) : "—";
     let section = '<section class="panel stock-page-panel"><div class="panel-header"><h2>Page ' + page.pageNumber + (page.pageNumber === 8 ? " · TOTALS" : " · " + esc(page.category)) + '</h2><div class="stock-page-total"><span>' + subtotalLabel + '</span><strong>' + pageTotal + '</strong>' + (pageMissing ? '<small>' + pageMissing + " brand(s) need a CB or approved rate</small>" : "") + '</div></div>';
-    section += '<div class="table-wrap"><table><thead><tr><th>Brand / size</th><th>CB</th><th>Approved rate</th><th>Stock in the shop (CB × rate)</th><th>Check</th><th></th></tr></thead><tbody>';
+    section += '<div class="table-wrap"><table><thead><tr><th>Brand / size</th><th>CB</th><th>Approved rate</th><th>Stock in the shop (CB × rate)</th><th>Check</th><th>Save</th></tr></thead><tbody>';
     section += pageRows.length ? pageRows.map(row => {
       const status = state.dashboard?.formulas?.stockValueEnabled === false ? "Calculation disabled" : row.stockValue !== null && row.stockValue !== undefined ? "Calculated" : row.cb === null || row.cb === undefined ? "Closing balance needed" : "Approved rate needed";
       const amount = row.stockValue !== null && row.stockValue !== undefined ? money(row.stockValue) : "—";
+      const selectedRateId = row.corrected?.rateItemId || row.rateItemId || findExactRateId(row);
+      const selectedRate = state.rates.find(item => item.approved && Number(item.id) === Number(selectedRateId));
       const rate = row.governmentRate !== null && row.governmentRate !== undefined ? money(row.governmentRate) : "—";
+      const matchedRateLabel = selectedRate ? selectedRate.name + " · " + selectedRate.size + " · ₹" + selectedRate.rate : row.governmentRate !== null && row.governmentRate !== undefined ? "Current match · " + rate : "No approved rate matched";
       const name = esc(row.brand || "Brand needs review") + (row.size ? " · " + esc(row.size) : row.matchedRateSize ? " · " + esc(row.matchedRateSize) : "");
-      return '<tr><td><div class="table-main">' + name + '</div></td><td>' + esc(row.cb ?? "—") + '</td><td>' + rate + '</td><td><strong>' + amount + '</strong>' + (amount !== "—" ? '<div class="table-sub">' + esc(row.cb) + " × " + rate + " = " + amount + "</div>" : "") + '</td><td>' + esc(status) + '</td><td><button class="button button-secondary button-small" data-open-row="' + esc(row.id) + '" data-open-page="' + row.pageNumber + '">Edit CB / rate</button></td></tr>';
+      return '<tr><td><div class="table-main">' + name + '</div></td><td><input class="control-input small-input stock-cb-input" type="number" min="0" step="1" aria-label="Closing balance for ' + name + '" data-stock-cb="' + esc(row.id) + '" value="' + esc(row.cb ?? "") + '"></td><td><div class="stock-rate-editor" data-stock-rate-editor="' + esc(row.id) + '"><div class="rate-match-selected" data-stock-rate-selected>' + esc(matchedRateLabel) + '</div><input class="control-input small-input" type="search" data-stock-rate-search="' + esc(row.id) + '" placeholder="Search approved rate" autocomplete="off"><input type="hidden" data-stock-rate-id="' + esc(row.id) + '" value="' + esc(selectedRate?.id || "") + '"><button class="link-button stock-rate-clear" type="button" data-clear-stock-rate>Clear match</button><div class="rate-match-results stock-rate-results" data-stock-rate-results="' + esc(row.id) + '" hidden></div></div></td><td><strong>' + amount + '</strong>' + (amount !== "—" ? '<div class="table-sub">' + esc(row.cb) + " × " + rate + " = " + amount + "</div>" : "") + '</td><td>' + esc(status) + '</td><td><button class="button button-primary button-small" data-save-stock-row="' + esc(row.id) + '">Save</button></td></tr>';
     }).join("") : '<tr><td colspan="6" class="table-empty">No brand rows have been read on this page yet.</td></tr>';
     return section + '</tbody></table></div></section>';
   }).join("");
@@ -744,6 +805,7 @@ content.addEventListener("change", async event => {
 let searchTimer;
 content.addEventListener("input", event => {
   if (event.target.matches("[data-rate-search]")) renderRateMatchOptions(event.target);
+  if (event.target.matches("[data-stock-rate-search]")) renderStockRateOptions(event.target);
   if (event.target.id === "rate-search") {
     state.rateSearch = event.target.value; state.ratePage = 1;
     clearTimeout(searchTimer);
@@ -769,6 +831,26 @@ content.addEventListener("click", async event => {
     if (button.hasAttribute("data-back-results")) { state.resultDocId = state.verifyDocId; return nav("results"); }
     if (button.dataset.reviewDoc) { state.verifyDocId = button.dataset.reviewDoc; return nav("verify"); }
     if (button.dataset.extract) return startExtraction(button.dataset.extract);
+    if (button.dataset.saveStockRow) return saveStockRow(button.dataset.saveStockRow, button);
+    if (button.dataset.stockRateChoice) {
+      const container = button.closest("[data-stock-rate-editor]");
+      const rate = state.rates.find(item => Number(item.id) === Number(button.dataset.stockRateChoice));
+      if (!container || !rate) return;
+      container.querySelector("[data-stock-rate-id]").value = rate.id;
+      container.querySelector("[data-stock-rate-selected]").textContent = rate.name + " · " + rate.size + " · ₹" + rate.rate;
+      container.querySelector("[data-stock-rate-search]").value = "";
+      container.querySelector("[data-stock-rate-results]").hidden = true;
+      return;
+    }
+    if (button.hasAttribute("data-clear-stock-rate")) {
+      const container = button.closest("[data-stock-rate-editor]");
+      if (!container) return;
+      container.querySelector("[data-stock-rate-id]").value = "";
+      container.querySelector("[data-stock-rate-selected]").textContent = "No approved rate matched";
+      container.querySelector("[data-stock-rate-search]").value = "";
+      container.querySelector("[data-stock-rate-results]").hidden = true;
+      return;
+    }
     if (button.dataset.matchRateChoice) {
       const container = button.closest("[data-rate-match]");
       const rate = state.rates.find(item => Number(item.id) === Number(button.dataset.matchRateChoice));
