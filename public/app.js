@@ -34,7 +34,7 @@ const state = {
 const content = document.getElementById("content");
 const titles = {
   dashboard: "Dashboard", upload: "Upload Daily PDFs", verify: "Verify Extracted Data",
-  results: "Calculation Results", rates: "Manage Government Rates", reports: "Previous Reports", settings: "Settings",
+  results: "Calculation Results", rates: "Manage Government Rates", stock: "Stock in the shop", reports: "Previous Reports", settings: "Settings",
 };
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -159,6 +159,7 @@ async function render() {
     if (state.route === "upload") return renderUpload();
     if (state.route === "verify") return renderVerify();
     if (state.route === "results") return renderResults();
+    if (state.route === "stock") return renderStock();
     if (state.route === "rates") return renderRates();
     if (state.route === "reports") return renderReports();
     return renderSettings();
@@ -458,7 +459,7 @@ async function renderResults() {
     html += '<div class="notice warning">This file is identified as ' + esc(report.documentType.replace("_", " ")) + ". Register stock calculations are not applied to this file. Choose an 8-page daily register from the PDF list to check brand calculations.</div>";
   }
   html += '<div class="toolbar"><label class="field" style="min-width:300px;margin:0"><span class="field-label">PDF file</span><select id="result-document" class="control-select">' + docOptions(state.resultDocId) + "</select></label><span class=\"spacer\"></span>";
-  html += '<button class="button button-secondary" data-download-doc-xlsx="' + esc(state.resultDocId) + '">Download Excel</button><button class="button button-secondary" data-download-doc-pdf="' + esc(state.resultDocId) + '">Download PDF</button><button class="button button-primary" data-save-report="' + esc(state.resultDocId) + '">Save report</button></div>';
+  html += '<button class="button button-secondary" data-download-doc-xlsx="' + esc(state.resultDocId) + '">Download Excel</button><button class="button button-secondary" data-download-doc-pdf="' + esc(state.resultDocId) + '">Download PDF</button></div>';
   const finalStatus = report.summary.finalCheckStatus || "NEEDS INPUT";
   html += '<section class="final-check-banner ' + (finalStatus === "ERROR FOUND" ? "final-check-error" : finalStatus === "NO ERRORS FOUND" ? "final-check-match" : "final-check-pending") + '"><div><strong>' + esc(finalStatus) + '</strong><p>' + esc(report.summary.finalCheckExplanation || "The checks are still running.") + '</p></div></section>';
   html += '<div class="summary-grid-small">';
@@ -500,6 +501,51 @@ async function renderResults() {
   html += "</tbody></table></div></div>";
   content.innerHTML = html;
   applyResultFilters();
+}
+async function renderStock() {
+  if (!state.resultDocId && state.documents.length) state.resultDocId = defaultRegisterDocumentId();
+  let html = heading("Stock in the shop", "Each brand’s stock value is calculated as CB × approved government rate. Amounts are grouped by register page.");
+  if (!state.resultDocId) {
+    content.innerHTML = html + '<div class="panel empty-state"><h2>No register PDF yet</h2><p>Upload a register to see the stock value for each brand and page.</p><button class="button button-primary" data-go="upload">Upload Daily PDFs</button></div>';
+    return;
+  }
+  const report = await api("/api/documents/" + encodeURIComponent(state.resultDocId) + "/results");
+  state.report = report;
+  state.calculatedDocId = state.resultDocId;
+  html += '<div class="toolbar"><label class="field" style="min-width:300px;margin:0"><span class="field-label">PDF file</span><select id="stock-document" class="control-select">' + docOptions(state.resultDocId) + "</select></label></div>";
+  if (report.documentType === "supplier_invoice") {
+    content.innerHTML = html + '<div class="notice warning">Stock-in-shop calculations apply to daily register PDFs, not supplier invoices.</div>';
+    return;
+  }
+  const values = report.rows.filter(row => row.stockValue !== null && row.stockValue !== undefined);
+  const missing = report.rows.filter(row => row.stockValue === null || row.stockValue === undefined);
+  const totalCents = values.reduce((sum, row) => sum + Math.round(Number(row.stockValue) * 100), 0);
+  html += '<div class="summary-grid-small">' + summaryBox("Calculated stock value", values.length ? money(totalCents / 100) : "—", "status-correct") + summaryBox("Brands needing a readable CB or approved rate", missing.length, missing.length ? "status-review" : "status-correct") + '</div>';
+  if (missing.length || report.summary.pagesNeedingRead) {
+    const unread = report.summary.pagesNeedingRead ? " " + report.summary.pagesNeedingRead + " page(s) still need to be read." : "";
+    html += '<div class="notice warning">The stock total is partial until every brand has a readable closing balance and an approved rate.' + esc(unread) + "</div>";
+  }
+  if (state.dashboard?.formulas?.stockValueEnabled === false) html += '<div class="notice warning">Stock value calculation is turned off in Settings.</div>';
+  const pages = [...report.pages].sort((left, right) => left.pageNumber - right.pageNumber);
+  html += pages.map(page => {
+    const pageRows = report.rows.filter(row => row.pageNumber === page.pageNumber);
+    const pageValues = pageRows.filter(row => row.stockValue !== null && row.stockValue !== undefined);
+    const pageMissing = pageRows.length - pageValues.length;
+    const pageCents = pageValues.reduce((sum, row) => sum + Math.round(Number(row.stockValue) * 100), 0);
+    const subtotalLabel = pageMissing ? "Partial page stock value" : "Page stock value";
+    const pageTotal = pageValues.length ? money(pageCents / 100) : "—";
+    let section = '<section class="panel stock-page-panel"><div class="panel-header"><h2>Page ' + page.pageNumber + (page.pageNumber === 8 ? " · TOTALS" : " · " + esc(page.category)) + '</h2><div class="stock-page-total"><span>' + subtotalLabel + '</span><strong>' + pageTotal + '</strong>' + (pageMissing ? '<small>' + pageMissing + " brand(s) need a CB or approved rate</small>" : "") + '</div></div>';
+    section += '<div class="table-wrap"><table><thead><tr><th>Brand / size</th><th>CB</th><th>Approved rate</th><th>Stock in the shop (CB × rate)</th><th>Check</th></tr></thead><tbody>';
+    section += pageRows.length ? pageRows.map(row => {
+      const status = state.dashboard?.formulas?.stockValueEnabled === false ? "Calculation disabled" : row.stockValue !== null && row.stockValue !== undefined ? "Calculated" : row.cb === null || row.cb === undefined ? "Closing balance needed" : "Approved rate needed";
+      const amount = row.stockValue !== null && row.stockValue !== undefined ? money(row.stockValue) : "—";
+      const rate = row.governmentRate !== null && row.governmentRate !== undefined ? money(row.governmentRate) : "—";
+      const name = esc(row.brand || "Brand needs review") + (row.size ? " · " + esc(row.size) : row.matchedRateSize ? " · " + esc(row.matchedRateSize) : "");
+      return '<tr><td><div class="table-main">' + name + '</div></td><td>' + esc(row.cb ?? "—") + '</td><td>' + rate + '</td><td><strong>' + amount + '</strong>' + (amount !== "—" ? '<div class="table-sub">' + esc(row.cb) + " × " + rate + " = " + amount + "</div>" : "") + '</td><td>' + esc(status) + '</td></tr>';
+    }).join("") : '<tr><td colspan="5" class="table-empty">No brand rows have been read on this page yet.</td></tr>';
+    return section + '</tbody></table></div></section>';
+  }).join("");
+  content.innerHTML = html;
 }
 function applyResultFilters() {
   const search = state.resultBrandSearch.toLowerCase();
@@ -685,6 +731,7 @@ content.addEventListener("change", async event => {
     state.selectedEntry = ""; return render();
   }
   if (target.id === "result-document") { state.resultDocId = target.value; return render(); }
+  if (target.id === "stock-document") { state.resultDocId = target.value; return render(); }
   if (target.id === "report-document") state.reportDocId = target.value;
   if (target.id === "result-status") { state.resultStatus = target.value; return applyResultFilters(); }
   if (target.id === "result-category") { state.resultCategory = target.value; return applyResultFilters(); }
