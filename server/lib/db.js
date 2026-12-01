@@ -19,6 +19,8 @@ function openDatabase(filename) {
     "CREATE INDEX IF NOT EXISTS entries_doc_idx ON entries(document_id,page_number);\n" +
     "CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id),report_date TEXT,source_filename TEXT NOT NULL,rate_version_id INTEGER NOT NULL REFERENCES rate_versions(id),rates_snapshot_json TEXT NOT NULL,report_json TEXT NOT NULL,created_at TEXT NOT NULL);\n" +
     "CREATE TABLE IF NOT EXISTS import_previews(id TEXT PRIMARY KEY,data_json TEXT NOT NULL,created_at TEXT NOT NULL);");
+  const pageColumns = db.prepare("PRAGMA table_info(pages)").all().map(column => column.name);
+  if (!pageColumns.includes("page_total_override")) db.exec("ALTER TABLE pages ADD COLUMN page_total_override TEXT");
   return db;
 }
 
@@ -101,7 +103,7 @@ function getDocument(db, id) {
 }
 
 function upsertPageExtraction(db, documentId, pageNumber, extraction) {
-  db.prepare("INSERT INTO pages(document_id,page_number,category,document_type,register_date,handwritten_total,page_notes_json,summary_json,status) VALUES(?,?,?,?,?,?,?,?, 'DONE') ON CONFLICT(document_id,page_number) DO UPDATE SET category=excluded.category,document_type=excluded.document_type,register_date=excluded.register_date,handwritten_total=excluded.handwritten_total,page_notes_json=excluded.page_notes_json,summary_json=excluded.summary_json,corrected_summary_json=NULL,summary_confirmed=0,summary_status='NEEDS REVIEW',summary_result_json=NULL,status='DONE'")
+  db.prepare("INSERT INTO pages(document_id,page_number,category,document_type,register_date,handwritten_total,page_notes_json,summary_json,status) VALUES(?,?,?,?,?,?,?,?, 'DONE') ON CONFLICT(document_id,page_number) DO UPDATE SET category=excluded.category,document_type=excluded.document_type,register_date=excluded.register_date,handwritten_total=excluded.handwritten_total,page_notes_json=excluded.page_notes_json,summary_json=excluded.summary_json,corrected_summary_json=NULL,summary_confirmed=0,summary_status='NEEDS REVIEW',summary_result_json=NULL,page_total_override=NULL,status='DONE'")
     .run(documentId, pageNumber, extraction.category ?? null, extraction.documentType || "unknown", extraction.registerDate ?? null, extraction.handwrittenPageTotal == null ? null : String(extraction.handwrittenPageTotal), JSON.stringify(extraction.pageNotes || []), JSON.stringify(extraction.dailySummary || null));
   db.prepare("DELETE FROM entries WHERE document_id=? AND page_number=?").run(documentId, pageNumber);
   const insert = db.prepare("INSERT INTO entries(id,document_id,page_number,category,original_json,confidence,review_notes_json,bbox_json,confirmed,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,0,'NEEDS REVIEW',?,?)");
@@ -150,6 +152,7 @@ function getPage(db, documentId, pageNumber) {
     ...page, handwrittenTotal: page.handwritten_total, pageNotes: parseJson(page.page_notes_json, []),
     dailySummary: parseJson(page.summary_json, null), correctedSummary: parseJson(page.corrected_summary_json),
     summaryConfirmed: Boolean(page.summary_confirmed), summaryStatus: page.summary_status,
+    pageTotalOverride: page.page_total_override,
     summaryResult: parseJson(page.summary_result_json),
     entries: listEntries(db, documentId, pageNumber),
   } : null;
@@ -162,6 +165,10 @@ function setPageRotation(db, documentId, pageNumber, rotation) {
 function updatePageSummary(db, documentId, pageNumber, { corrected, confirmed, status, result }) {
   db.prepare("UPDATE pages SET corrected_summary_json=?,summary_confirmed=?,summary_status=?,summary_result_json=? WHERE document_id=? AND page_number=?")
     .run(corrected == null ? null : JSON.stringify(corrected), confirmed ? 1 : 0, status || "NEEDS REVIEW", result ? JSON.stringify(result) : null, documentId, pageNumber);
+}
+function updatePageTotalOverride(db, documentId, pageNumber, override) {
+  db.prepare("UPDATE pages SET page_total_override=? WHERE document_id=? AND page_number=?")
+    .run(override || null, documentId, pageNumber);
 }
 
 function updateEntry(db, id, { corrected, confirmed, status, result }) {
@@ -177,7 +184,7 @@ function getFormulaSettings(db) {
     soldFormulaEnabled: getMeta(db, "sold_formula_enabled", "true") === "true",
     amountFormulaEnabled: getMeta(db, "amount_formula_enabled", "true") === "true",
     stockValueEnabled: getMeta(db, "stock_value_enabled", "true") === "true",
-    cashSummaryFormulaEnabled: getMeta(db, "cash_summary_formula_enabled", "false") === "true",
+    cashSummaryFormulaEnabled: getMeta(db, "cash_summary_formula_enabled", "true") === "true",
   };
 }
 function saveFormulaSettings(db, settings) {
@@ -205,7 +212,7 @@ function getReport(db, id) {
 
 module.exports = {
   openDatabase, getMeta, setMeta, addRateVersion, listRates, seedRateWorkbook, seedDocument,
-  listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, listEntries, updateEntry,
+  listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, updatePageTotalOverride, listEntries, updateEntry,
   setDocumentStatus, getFormulaSettings, saveFormulaSettings, saveReport, listReports, getReport, now, parseJson,
 };
 

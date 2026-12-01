@@ -15,11 +15,13 @@ services:
         value: production
       - key: HOST
         value: 0.0.0.0
+      - key: APP_PASSWORD
+        sync: false
       - key: DATA_DIR
         value: /var/data
       - key: EDGE_PATH
         value: /usr/bin/chromium
-      - key: OPENAI_API_KEY
+      - key: GEMINI_API_KEY
         sync: false
-      - key: OPENAI_VISION_MODEL
-        value: gpt-6.2-astra
+      - key: GEMINI_VISION_MODEL
+        value: gemini-3.1-flash-lite

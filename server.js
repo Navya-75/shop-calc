@@ -5,13 +5,14 @@ const http = require("node:http");
 const { createReadStream } = require("node:fs");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
-const { openDatabase, getMeta, setMeta, addRateVersion, listRates, seedRateWorkbook, seedDocument, listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, listEntries, updateEntry, setDocumentStatus, getFormulaSettings, saveFormulaSettings, saveReport, listReports, getReport, now } = require("./server/lib/db");
+const { openDatabase, getMeta, setMeta, addRateVersion, listRates, seedRateWorkbook, seedDocument, listDocuments, getDocument, updateDocumentRateVersion, upsertPageExtraction, ensureManualPage, addManualEntry, getPage, setPageRotation, updatePageSummary, updatePageTotalOverride, listEntries, updateEntry, setDocumentStatus, getFormulaSettings, saveFormulaSettings, saveReport, listReports, getReport, now } = require("./server/lib/db");
 const { importWorkbook, exportWorkbook } = require("./server/lib/workbook");
 const { pageCount, renderPage } = require("./server/lib/pdf");
-const { readRegisterPage } = require("./server/lib/ocr");
+const { readRegisterPage, ocrConfiguration } = require("./server/lib/ocr");
 const { buildReport, toWorkbook } = require("./server/lib/report-builder");
 const { renderReportPdf } = require("./server/lib/pdf-report");
 const { normalizeName, normalizeSize } = require("./server/lib/calculations");
+const { authEnabled, credentialsMatch, isAuthenticated, createSession, invalidateSession, sessionCookie, clearedSessionCookie, loginRateLimit, recordFailedLogin, clearLoginFailures } = require("./server/lib/auth");
 const exec = promisify(execFile);
 
 const ROOT = __dirname;
@@ -198,57 +199,81 @@ function putPageError(documentId, pageNumber, message) {
 async function startOcrJob(documentId) {
   const document = getDocument(db, documentId);
   if (!document) throw fail("This PDF could not be found.", 404);
-  if (!process.env.OPENAI_API_KEY) {
+  const ocr = ocrConfiguration();
+  if (!ocr.configured) {
     const setup = process.env.NODE_ENV === "production"
-      ? "Add OPENAI_API_KEY to the Render service's Environment settings, then restart or redeploy."
-      : "Add OPENAI_API_KEY to .env, then restart the website.";
+      ? "Add GEMINI_API_KEY to the Render service's Environment settings, then restart or redeploy."
+      : "Add GEMINI_API_KEY to .env, then restart the website.";
     throw fail("Handwriting recognition is not configured. " + setup, 503);
   }
   if (document.page_count > 40) throw fail("This PDF has more than 40 pages. Split it into smaller PDFs first.", 413);
   const rates = listRates(db);
   if (rates.version) updateDocumentRateVersion(db, document.id, rates.version.id);
   const id = crypto.randomUUID();
-  const job = { id, documentId, status: "running", current: 0, total: document.page_count, completed: 0, failures: [], startedAt: now() };
+  const job = { id, documentId, filename: document.filename, status: "running", current: 0, total: document.page_count, completed: 0, failures: [], startedAt: now() };
   JOBS.set(id, job);
   setDocumentStatus(db, documentId, "READING PAGES");
-  runOcrJob(job, document).catch(error => {
+  runOcrJob(job, document, ocr).catch(error => {
     job.status = "error"; job.error = error.message; setDocumentStatus(db, documentId, "OCR ERROR", error.message);
   });
   return job;
 }
-async function runOcrJob(job, document) {
+async function runOcrJob(job, document, ocr) {
   const filename = allowedDocumentPath(document);
   let succeeded = 0;
   for (let current = 1; current <= document.page_count; current++) {
     job.current = current;
     try {
       const stored = getPage(db, document.id, current);
+      if (stored?.status === "DONE") {
+        succeeded++;
+        job.completed++;
+        continue;
+      }
       const imagePath = await renderPage(filename, document.id, current, PAGES, stored?.rotation || 0, ROTATE_SCRIPT);
       const image = await fs.readFile(imagePath);
-      const extraction = await readRegisterPage(image, { filename: document.filename, pageNumber: current });
+      const extraction = await readRegisterPage(image, { filename: document.filename, pageNumber: current, provider: ocr.provider, model: ocr.model });
       upsertPageExtraction(db, document.id, current, extraction);
       succeeded++;
     } catch (error) {
       const message = String(error.message || "Page could not be read").slice(0, 500);
       putPageError(document.id, current, message);
       job.failures.push({ pageNumber: current, message });
+      if (error.code === "OCR_QUOTA_EXHAUSTED" || error.code === "OCR_TEMPORARY_UNAVAILABLE") {
+        const skippedMessage = error.message + " Remaining unread pages were not sent. Retry later; pages already read will be kept. Calculation checks run locally.";
+        for (let skippedPage = current + 1; skippedPage <= document.page_count; skippedPage++) {
+          putPageError(document.id, skippedPage, skippedMessage);
+          job.failures.push({ pageNumber: skippedPage, message: skippedMessage });
+        }
+        job.completed = document.page_count;
+        break;
+      }
     }
     job.completed++;
   }
   if (succeeded > 0) {
     setDocumentStatus(db, document.id, "AWAITING VERIFICATION", job.failures.length ? job.failures.map(item => "Page " + item.pageNumber + ": " + item.message).join("; ") : null);
-    job.status = "done";
+    job.status = job.failures.length ? "partial" : "done";
+    if (job.failures.length) job.error = succeeded + " page(s) read; " + job.failures.length + " page(s) need attention. " + job.failures[0].message;
   } else {
     setDocumentStatus(db, document.id, "OCR ERROR", job.failures.map(item => "Page " + item.pageNumber + ": " + item.message).join("; "));
     job.status = "error";
-    job.error = "No pages could be read.";
+    job.error = job.failures.length ? "No pages could be read. " + job.failures[0].message : "No pages could be read.";
   }
   job.finishedAt = now();
 }
 
 async function initialize() {
+  if (process.env.NODE_ENV === "production") {
+    if (!authEnabled()) throw new Error("Sign-in is required for the hosted website. Set APP_PASSWORD in the service environment before starting.");
+    if (process.env.APP_PASSWORD.length < 12) throw new Error("APP_PASSWORD must be at least 12 characters for the hosted website.");
+  }
   await Promise.all([fs.mkdir(UPLOADS, { recursive: true }), fs.mkdir(PAGES, { recursive: true }), fs.mkdir(EXPORTS, { recursive: true }), fs.mkdir(TMP, { recursive: true })]);
   db = openDatabase(path.join(DATA, "wine-shop.sqlite"));
+  if (getMeta(db, "cash_total_rule_confirmed") !== "true") {
+    setMeta(db, "cash_summary_formula_enabled", "true");
+    setMeta(db, "cash_total_rule_confirmed", "true");
+  }
   if (!getMeta(db, "active_rate_version")) {
     const sourceWorkbook = path.join(ROOT, "Book1.xlsx");
     try {
@@ -277,6 +302,49 @@ async function handle(request, response) {
   const url = new URL(request.url, "http://127.0.0.1");
   const method = request.method.toUpperCase();
   const pathname = decodeURIComponent(url.pathname);
+  if (pathname === "/api/auth/session" && method === "GET") {
+    json(response, 200, { enabled: authEnabled(), authenticated: isAuthenticated(request) });
+    return;
+  }
+  if (pathname === "/api/auth/login" && method === "POST") {
+    if (!authEnabled()) { json(response, 409, { error: "Sign-in is not configured on this server." }); return; }
+    const limit = loginRateLimit(request);
+    if (!limit.allowed) {
+      response.setHeader("retry-after", String(limit.retryAfterSeconds));
+      json(response, 429, { error: "Too many sign-in attempts. Wait a little and try again." });
+      return;
+    }
+    const body = await readJson(request, 8_192);
+    if (!credentialsMatch(body.username, body.password)) {
+      recordFailedLogin(request);
+      json(response, 401, { error: "The username or password is incorrect." });
+      return;
+    }
+    clearLoginFailures(request);
+    response.setHeader("set-cookie", sessionCookie(createSession()));
+    json(response, 200, { authenticated: true });
+    return;
+  }
+  if (pathname === "/api/auth/logout" && method === "POST") {
+    invalidateSession(request);
+    response.setHeader("set-cookie", clearedSessionCookie());
+    json(response, 200, { authenticated: !authEnabled() });
+    return;
+  }
+  const publicLoginFiles = new Set(["/login", "/login.html", "/login.js", "/login.css", "/styles.css"]);
+  if (authEnabled() && pathname !== "/api/health" && !publicLoginFiles.has(pathname) && !isAuthenticated(request)) {
+    if (pathname.startsWith("/api/")) json(response, 401, { error: "Sign in to continue." });
+    else if (method === "GET" || method === "HEAD") {
+      response.writeHead(303, { location: "/login", "cache-control": "no-store" });
+      response.end();
+    } else json(response, 401, { error: "Sign in to continue." });
+    return;
+  }
+  if ((pathname === "/login" || pathname === "/login.html") && (!authEnabled() || isAuthenticated(request))) {
+    response.writeHead(303, { location: "/", "cache-control": "no-store" });
+    response.end();
+    return;
+  }
   if (pathname.startsWith("/api/")) {
     if (method === "GET" && pathname === "/api/dashboard") {
       const documents = listDocuments(db);
@@ -294,16 +362,18 @@ async function handle(request, response) {
           errors: entries.filter(item => item.status === "ERROR").length,
           needsReview: entries.filter(item => item.status === "NEEDS REVIEW").length,
         },
-        ocrConfigured: Boolean(process.env.OPENAI_API_KEY),
-        model: process.env.OPENAI_VISION_MODEL || "gpt-6.2-astra",
+        ocrConfigured: ocrConfiguration().configured,
+        provider: ocrConfiguration().provider,
+        model: ocrConfiguration().model,
         formulas: getFormulaSettings(db),
       });
       return;
     }
     if (method === "GET" && pathname === "/api/settings") {
       json(response, 200, {
-        ocrConfigured: Boolean(process.env.OPENAI_API_KEY),
-        model: process.env.OPENAI_VISION_MODEL || "gpt-6.2-astra",
+        ocrConfigured: ocrConfiguration().configured,
+        provider: ocrConfiguration().provider,
+        model: ocrConfiguration().model,
         formulas: getFormulaSettings(db),
         storagePath: DATA,
         deploymentMode: process.env.NODE_ENV === "production" ? "hosted" : "local",
@@ -546,6 +616,19 @@ async function handle(request, response) {
       json(response, 200, { status: report.pages.find(item => item.pageNumber === pageNo)?.dailySummaryStatus || "NEEDS REVIEW" });
       return;
     }
+    const totalOverrideMatch = pathname.match(/^\/api\/documents\/([^/]+)\/pages\/(\d+)\/total-override$/);
+    if (method === "POST" && totalOverrideMatch) {
+      const document = getDocument(db, totalOverrideMatch[1]);
+      if (!document) throw fail("PDF not found.", 404);
+      const pageNo = Number(totalOverrideMatch[2]);
+      if (pageNo < 1 || pageNo > document.page_count) throw fail("Page number is out of range.");
+      const body = await readJson(request);
+      if (typeof body.confirmed !== "boolean") throw fail("Choose whether the handwritten page total is correct.");
+      updatePageTotalOverride(db, document.id, pageNo, body.confirmed ? "CORRECT" : null);
+      const report = buildReport(db, document.id);
+      json(response, 200, { page: report.pages.find(page => page.pageNumber === pageNo) });
+      return;
+    }
     const manualEntryMatch = pathname.match(/^\/api\/documents\/([^/]+)\/pages\/(\d+)\/manual-entries$/);
     if (method === "POST" && manualEntryMatch) {
       const document = getDocument(db, manualEntryMatch[1]);
@@ -603,7 +686,7 @@ async function handle(request, response) {
   }
 
   if (method !== "GET" && method !== "HEAD") throw fail("Use the website buttons to submit data.", 405);
-  const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+  const relative = pathname === "/" ? "index.html" : pathname === "/login" ? "login.html" : pathname.replace(/^\/+/, "");
   const filename = path.resolve(PUBLIC, relative);
   if (!filename.toLowerCase().startsWith(PUBLIC.toLowerCase() + path.sep.toLowerCase())) throw fail("Page not found.", 404);
   try { await fs.access(filename); } catch { throw fail("Page not found.", 404); }

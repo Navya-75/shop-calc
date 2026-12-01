@@ -1,5 +1,6 @@
 const state = {
   route: "dashboard",
+  authEnabled: false,
   dashboard: null,
   documents: [],
   rates: [],
@@ -10,6 +11,7 @@ const state = {
   verifyDocId: "",
   verifyPage: 1,
   resultDocId: "",
+  calculatedDocId: "",
   resultPage: 1,
   ratePage: 1,
   rateSearch: "",
@@ -51,10 +53,19 @@ function dateLabel(value) {
   return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" }).format(date);
 }
 function statusClass(status) {
-  if (status === "CORRECT") return "status-correct";
-  if (status === "ERROR") return "status-error";
-  if (status === "NEEDS REVIEW" || status === "AWAITING OCR" || status === "READING PAGES" || status === "AWAITING VERIFICATION") return "status-review";
+  if (["CORRECT", "MATCH", "MATCHED", "AMOUNTS MATCH", "CONFIRMED CORRECT", "MATH MATCH", "NO ERRORS FOUND"].includes(status)) return "status-correct";
+  if (["ERROR", "OCR ERROR", "POSSIBLE ERROR", "MISMATCH", "ERROR FOUND", "MATH MISMATCH"].includes(status) || status.includes("MISMATCH")) return "status-error";
+  if (["PRELIMINARY MATCH", "NEEDS REVIEW", "NEEDS INPUT", "AWAITING OCR", "READING PAGES", "AWAITING VERIFICATION", "NOT FULLY CHECKED"].includes(status)) return "status-review";
   return "status-neutral";
+}
+function mathStatusLabel(status) {
+  if (status === "MATCH" || status === "MATH MATCH") return "MATCHED";
+  if (status === "MISMATCH" || status === "MATH MISMATCH") return "MISMATCH";
+  if (status === "NEEDS INPUT") return "NEEDS INPUT";
+  if (status === "PRELIMINARY MATCH" || status === "MATH MATCH (PRELIMINARY)") return "MATCHED · CHECK READING";
+  if (status === "POSSIBLE ERROR" || status === "MATH MISMATCH (CHECK READING)") return "MISMATCH · CHECK READING";
+  if (status === "NEEDS REVIEW") return "NOT FULLY CHECKED";
+  return status;
 }
 function pill(status) {
   const text = status || "AWAITING OCR";
@@ -80,6 +91,10 @@ function toast(message, isError = false) {
 }
 async function api(url, options = {}) {
   const response = await fetch(url, options);
+  if (response.status === 401 && url !== "/api/auth/login" && url !== "/api/auth/session") {
+    window.location.replace("/login");
+    throw new Error("Your sign-in has expired. Sign in again to continue.");
+  }
   const contentType = response.headers.get("content-type") || "";
   const data = contentType.includes("application/json") ? await response.json() : await response.blob();
   if (!response.ok) throw new Error(data?.error || "The request could not be completed.");
@@ -109,7 +124,13 @@ function docLabel(doc) {
 }
 function docOptions(selected) {
   if (!state.documents.length) return '<option value="">No PDFs uploaded yet</option>';
-  return state.documents.map(doc => '<option value="' + esc(doc.id) + '"' + (doc.id === selected ? " selected" : "") + ">" + esc(doc.filename) + " · " + esc(doc.documentType) + "</option>").join("");
+  return state.documents.map(doc => '<option value="' + esc(doc.id) + '"' + (doc.id === selected ? " selected" : "") + ">" + esc(doc.filename) + " · " + doc.pageCount + " pages · " + esc(doc.documentType) + "</option>").join("");
+}
+function defaultRegisterDocumentId() {
+  const uploadedRegister = state.documents.find(doc => !doc.isReference && doc.pageCount >= 3 && doc.documentType !== "supplier_invoice");
+  const knownRegister = state.documents.find(doc => doc.documentType === "daily_register");
+  const otherUploaded = state.documents.find(doc => !doc.isReference);
+  return uploadedRegister?.id || knownRegister?.id || otherUploaded?.id || state.documents[0]?.id || "";
 }
 function loading(message = "Loading your records…") {
   content.innerHTML = '<div class="loading">' + esc(message) + "</div>";
@@ -139,7 +160,7 @@ function renderDashboard() {
   const lastDate = docs.find(file => file.registerDate)?.registerDate;
   const recent = docs.slice(0, 6);
   let html = '<div class="welcome-row"><div><h2>Good day. Let’s check today’s accounts.</h2><p>Your PDFs, rates, and saved reports are kept on this computer.</p></div><div class="action-row"><button class="button button-primary" data-go="upload">↑ &nbsp; Upload Daily PDFs</button><button class="button button-secondary" data-go="rates">₹ &nbsp; Update Government Rates</button></div></div>';
-  if (!d.ocrConfigured) html += '<div class="notice warning">Handwriting recognition needs an API key. You can still review pages and edit rates. Add the key in the private .env file; setup steps are in Settings.</div>';
+  if (!d.ocrConfigured) html += '<div class="notice warning">Automatic page reading is not set up. Ask the site manager to connect the handwriting service before processing registers.</div>';
   if (!d.rates.version) html += '<div class="notice warning">No rate workbook has been loaded yet. Upload the government rates workbook on the Manage Government Rates page.</div>';
   html += '<div class="metric-grid">';
   html += metric("PDFs in workspace", docs.length, docs.filter(file => file.isReference).length + " reference files");
@@ -165,7 +186,7 @@ function metric(label, value, note, kind = "") {
 function renderUpload() {
   const docs = state.documents;
   let html = heading("Add daily register PDFs", "Choose one or more scanned PDFs. Each original file is kept intact. You can read the handwriting after upload.");
-  if (!state.dashboard.ocrConfigured) html += '<div class="notice warning">Automatic handwriting reading uses a paid API. You can still enter values manually from the scanned pages and use the calculations without OCR credits.</div>';
+  if (!state.dashboard.ocrConfigured) html += '<div class="notice warning">Automatic reading is not set up. Ask the site manager to connect the handwriting service; users do not need to enter the register values by hand.</div>';
   html += '<form id="upload-form" class="panel"><div class="panel-body"><label class="drop-zone" id="drop-zone" for="pdf-files"><div class="drop-icon">↑</div><h2>Choose PDF files</h2><p>You can select several files at once. PDF files only.</p><span class="button button-primary">Browse PDFs</span><input class="upload-input" type="file" id="pdf-files" accept="application/pdf,.pdf" multiple></label><div id="selected-files" class="file-list"></div><div class="toolbar" style="margin:18px 0 0"><button class="button button-primary" type="submit">Save selected PDFs</button><span class="muted">Original files are not changed.</span></div></div></form>';
   html += '<section class="panel" style="margin-top:20px"><div class="panel-header"><h2>PDFs available</h2><span>' + docs.length + " files</span></div><div class=\"table-wrap\"><table><thead><tr><th>PDF file</th><th>Pages</th><th>Register date</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>";
   html += docs.length ? docs.map(doc => '<tr><td>' + docLabel(doc) + '</td><td>' + doc.pageCount + '</td><td>' + dateLabel(doc.registerDate) + '</td><td>' + esc(doc.documentType.replace("_", " ")) + '</td><td>' + pill(doc.status) + '</td><td><button class="button button-secondary button-small" data-extract="' + esc(doc.id) + '">Read handwriting</button></td></tr>').join("") : '<tr><td colspan="6" class="table-empty">Upload your first register PDF to see it here.</td></tr>';
@@ -188,43 +209,65 @@ function bindDropZone() {
 }
 
 async function renderVerify() {
-  if (!state.verifyDocId && state.documents.length) state.verifyDocId = state.documents[0].id;
+  if (!state.verifyDocId && state.documents.length) {
+    state.verifyDocId = defaultRegisterDocumentId();
+    const firstDoc = state.documents.find(item => item.id === state.verifyDocId);
+    state.verifyPage = firstDoc?.pageCount >= 8 ? 8 : 1;
+  }
   if (!state.verifyDocId) {
     content.innerHTML = heading("Check the handwritten values", "Upload a PDF before reviewing extracted information.") + '<div class="panel empty-state"><h2>No PDFs to review</h2><p>Once a PDF is uploaded and read, compare each row with the original page.</p><button class="button button-primary" data-go="upload">Upload Daily PDFs</button></div>';
     return;
   }
   const doc = state.documents.find(item => item.id === state.verifyDocId);
   if (!doc) { state.verifyDocId = ""; return renderVerify(); }
+  state.resultDocId = doc.id;
   const pageCount = doc.pageCount || 1;
   state.verifyPage = Math.min(state.verifyPage, pageCount);
   const pageNumber = state.verifyPage;
+  const documentJobRunning = state.currentJob?.documentId === doc.id && state.currentJob.status === "running";
+  if (!documentJobRunning && state.calculatedDocId !== doc.id && doc.status !== "READING PAGES") {
+    state.report = await api("/api/documents/" + encodeURIComponent(doc.id) + "/results");
+    state.calculatedDocId = doc.id;
+  }
   const pageData = await api("/api/documents/" + encodeURIComponent(doc.id) + "/pages/" + pageNumber);
   state.currentPageData = pageData.page;
   state.pageRotation = pageData.rotation || 0;
-  let html = heading("Review the handwritten values", "Use OCR if configured, or enter rows manually from the scanned page. Confirm each row before it enters verified totals.");
-  html += '<div class="toolbar"><label class="field" style="min-width:300px;margin:0"><span class="field-label">PDF file</span><select class="control-select" id="verify-document">' + docOptions(doc.id) + '</select></label><button class="button button-primary" data-extract="' + esc(doc.id) + '">↗ &nbsp; Read all pages</button>';
+  let html = heading("Automatic register check", "The app checks every brand and page total. Only open a red mismatch or a value marked NEEDS INPUT.");
+  const readAction = doc.entryCount > 0 || doc.status === "AWAITING VERIFICATION" ? "Retry unread pages" : "Read all pages";
+  html += '<div class="toolbar"><label class="field" style="min-width:300px;margin:0"><span class="field-label">PDF file</span><select class="control-select" id="verify-document">' + docOptions(doc.id) + '</select></label><button class="button button-primary" data-extract="' + esc(doc.id) + '">↗ &nbsp; ' + readAction + '</button>';
   html += '<span class="spacer"></span><span>' + doc.pageCount + " pages · " + esc(doc.filename) + "</span></div>";
-  if (state.currentJob && state.currentJob.documentId === doc.id) html += '<div class="notice">Reading page ' + state.currentJob.current + " of " + state.currentJob.total + "… " + state.currentJob.completed + " completed.</div>";
+  html += '<div class="toolbar page-navigation"><button class="button button-secondary button-small" data-back-results>← Calculation results</button><button class="button button-secondary button-small" data-page="' + Math.max(1, pageNumber - 1) + '"' + (pageNumber <= 1 ? " disabled" : "") + '>← Previous page</button><span class="muted">Page ' + pageNumber + ' of ' + pageCount + '</span><button class="button button-secondary button-small" data-page="' + Math.min(pageCount, pageNumber + 1) + '"' + (pageNumber >= pageCount ? " disabled" : "") + '>Next page →</button></div>';
+  if (state.currentJob && state.currentJob.status === "running") html += '<div id="job-progress" class="notice">Reading ' + esc(state.currentJob.filename || state.documents.find(item => item.id === state.currentJob.documentId)?.filename || "PDF") + ": page " + state.currentJob.current + " of " + state.currentJob.total + "… " + state.currentJob.completed + " completed.</div>";
+  html += '<div class="notice">Stock check: OB + RB − Sold = CB. Sales amount = Sold × government rate. Page 8 contains the final cash total.</div>';
   html += '<div class="page-tabs">';
-  for (let p = 1; p <= pageCount; p++) html += '<button class="page-tab ' + (p === pageNumber ? "active" : "") + '" data-page="' + p + '">' + p + "</button>";
+  for (let p = 1; p <= pageCount; p++) html += '<button class="page-tab ' + (p === pageNumber ? "active" : "") + (p === 8 ? " page-tab-total" : "") + '" data-page="' + p + '"' + (p === 8 ? ' title="Totals and cash page"' : "") + '>' + (p === 8 ? "8 · TOTALS" : p) + "</button>";
   html += "</div>";
-  html += '<div class="two-col"><section class="panel image-panel"><div class="panel-header"><h2>Original scanned page ' + pageNumber + '</h2><div class="image-tools"><button class="button button-secondary button-small" data-rotate="-90" aria-label="Turn page left">↶</button><button class="button button-secondary button-small" data-rotate="90" aria-label="Turn page right">↷</button></div></div><div class="panel-body"><label class="field"><span>Make writing easier to see</span><input type="range" min="0.85" max="1.55" step="0.05" value="1.08" id="contrast-slider"></label><div class="image-scroll"><div class="source-page-wrap"><img id="source-image" class="source-page" src="/api/documents/' + encodeURIComponent(doc.id) + "/pages/" + pageNumber + "/image?v=" + Date.now() + '" alt="Original scanned PDF page ' + pageNumber + '"></div></div></div></section>';
+  html += '<div class="two-col"><section class="panel image-panel"><div class="panel-header"><h2>Original scanned page ' + pageNumber + '</h2><div class="image-tools"><button class="button button-secondary button-small" data-rotate="-90" aria-label="Turn page left">↶</button><button class="button button-secondary button-small" data-rotate="90" aria-label="Turn page right">↷</button></div></div><div class="panel-body"><label class="field"><span>Make writing easier to see</span><input type="range" min="0.85" max="1.55" step="0.05" value="1.08" id="contrast-slider"></label><div class="image-scroll"><div class="source-page-wrap"><img id="source-image" class="source-page" src="/api/documents/' + encodeURIComponent(doc.id) + "/pages/" + pageNumber + '/image" alt="Original scanned PDF page ' + pageNumber + '"></div></div></div></section>';
   html += '<section><div class="panel" style="margin-bottom:14px"><div class="panel-header"><h2>Page ' + pageNumber + " details</h2>" + pill(pageData.page?.status || "AWAITING OCR") + "</div>";
   if (pageData.page?.handwrittenTotal != null) html += '<div class="panel-body">Handwritten page total: <strong>' + money(pageData.page.handwrittenTotal) + "</strong></div>";
   html += "</div>";
+  if (pageNumber === 8) html += cashSummaryForm(pageData.page || {});
   if (!pageData.page) {
-    html += '<div class="panel empty-state"><h2>This page has no entries yet</h2><p>Read it with the optional handwriting service or use the manual entry form below. The formulas run without OCR credits.</p></div>';
+    html += '<div class="panel empty-state"><h2>This page has not been read yet</h2><p>Choose “Read all pages” above to transcribe this page and check its calculations.</p></div>';
   } else if (!pageData.page.entries.length) {
     const pageError = (pageData.page.pageNotes || []).join("; ");
     const isOcrError = pageData.page.status === "OCR ERROR";
-    html += '<div class="panel empty-state"><h2>' + (isOcrError ? "This page could not be read" : "No product rows were recognized on this page") + "</h2><p>" + esc(pageError || "Use the original image to check whether this page is a summary, an invoice, or a blank register page.") + "</p></div>";
+    const freeLimit = /free-tier request limit|quota|resource_exhausted/i.test(pageError);
+    const temporarilyBusy = /temporarily busy|high demand|still busy/i.test(pageError);
+    const explanation = isOcrError
+      ? freeLimit
+        ? "Google’s free-tier request limit was reached. No calculation is reported for this page yet. Wait for the limit to reset, then choose “Read all pages” again; already-read pages will be kept."
+        : temporarilyBusy
+          ? "Google’s handwriting service is temporarily busy. Wait a little and choose “Read all pages” again; already-read pages will be kept, and only unread pages will be retried."
+          : "No values were transcribed, so a calculation cannot be checked yet. Choose “Read all pages” again later; already-read pages will be kept."
+      : "Use the original image to check whether this page is a summary, an invoice, or a blank register page.";
+    html += '<div class="panel empty-state"><h2>' + (isOcrError ? "This page could not be read" : "No product rows were recognized on this page") + "</h2><p>" + esc(explanation) + "</p>" + (pageError ? '<p class="muted">Service detail: ' + esc(pageError) + "</p>" : "") + "</div>";
   } else {
     html += '<div class="verify-list">';
     html += pageData.page.entries.map(entry => verifyCard(entry, pageData.rotation || 0)).join("");
     html += "</div>";
   }
   html += manualEntryForm(doc.id, pageNumber);
-  if (pageData.page?.dailySummary || (pageNumber === 8 && pageCount === 8)) html += cashSummaryForm(pageData.page || {});
   html += "</section></div>";
   content.innerHTML = html;
   updateHighlight();
@@ -242,21 +285,36 @@ function verifyCard(entry, rotation) {
   const selectedId = row.rateItemId || findExactRateId(row);
   const rateOptions = '<option value="">Choose the matching approved rate</option>' + candidates.map(rate => '<option value="' + rate.id + '"' + (Number(selectedId) === Number(rate.id) ? " selected" : "") + ">" + esc(rate.name + " · " + rate.size + " · ₹" + rate.rate) + "</option>").join("");
   const rateSelect = '<div class="verify-field"><label>Approved rate match</label><select name="rateItemId">' + rateOptions + "</select></div>";
-  const note = (entry.reviewNotes || []).length ? '<div class="notice warning" style="margin:12px 0 0">Reading note: ' + esc(entry.reviewNotes.join("; ")) + "</div>" : "";
-  const checkNote = entry.result?.explanation ? '<div class="notice warning" style="margin:12px 0 0"><strong>Calculation check:</strong> ' + esc(entry.result.explanation) + "</div>" : "";
+  const isMismatch = entry.result?.automaticStatus === "MISMATCH";
+  const needsInput = entry.result?.automaticStatus === "NEEDS INPUT";
+  const note = (entry.reviewNotes || []).length && (isMismatch || needsInput) ? '<div class="notice warning" style="margin:12px 0 0">Check reading: ' + esc(entry.reviewNotes.join("; ")) + "</div>" : "";
+  const checkKind = entry.result?.automaticStatus === "MISMATCH" ? "error" : entry.result?.automaticStatus === "MATCH" ? "success" : "warning";
+  const checkNote = isMismatch || needsInput ? '<div class="notice ' + checkKind + '" style="margin:12px 0 0">' + esc(entry.result?.explanation || "Check the written values against the scan.") + "</div>" : "";
   const box = entry.bbox ? '<div class="row-highlight" data-highlight="' + entry.id + '" data-x="' + entry.bbox.x + '" data-y="' + entry.bbox.y + '" data-w="' + entry.bbox.width + '" data-h="' + entry.bbox.height + '"></div>' : "";
-  const sourceLabel = entry.confidence == null ? "Manual entry" : "OCR estimate: " + Math.round(entry.confidence * 100) + "%";
+  const sourceLabel = entry.confidence == null ? '<span class="confidence">Manual</span>' : "";
+  const selected = state.selectedEntry === entry.id;
   return '<article class="verify-card ' + (state.selectedEntry === entry.id ? "selected" : "") + '" data-entry-card="' + entry.id + '" data-rotation="' + rotation + '">' +
-    '<div class="verify-card-head"><strong>' + esc(row.brand || "Brand needs review") + " · " + esc(row.size || "Size unclear") + '</strong><span class="confidence">' + sourceLabel + "</span>" + pill(entry.status) + "</div>" +
-    '<div class="verify-card-body"><form data-entry-form="' + entry.id + '"><div class="verify-fields">' + inputs + rateSelect + "</div>" + note + checkNote +
-    '<div class="verify-actions"><button class="button button-primary button-small" type="button" data-confirm-entry="' + entry.id + '">Confirm and check</button><button class="button button-secondary button-small" type="button" data-review-entry="' + entry.id + '">Keep for review</button></div></form></div>' + box + "</article>";
+    '<div class="verify-card-head"><strong>' + esc(row.brand || "Brand needs review") + " · " + esc(row.size || "Size unclear") + '</strong>' + sourceLabel + pill(mathStatusLabel(entry.result?.automaticStatus || entry.status)) + "</div>" +
+    '<div class="verify-card-body">' + note + checkNote + '<details class="correction-details"' + (selected ? " open" : "") + '><summary>Correct a misread value</summary><form data-entry-form="' + entry.id + '"><div class="verify-fields">' + inputs + rateSelect + "</div>" +
+    '<div class="verify-actions"><button class="button button-primary button-small" type="submit">Save and recalculate</button></div></form></details></div>' + box + "</article>";
 }
 function normalizeUiSize(value) {
   const text = String(value || "").toUpperCase().replace(/\s/g, "");
   return ({ Q: "750ML", P: "375ML", N: "180ML", D: "90ML", L: "1000ML", TIN: "500ML" })[text] || text;
 }
 function normalizeUiBrand(value) {
-  return String(value || "").toUpperCase().replace(/&/g, " AND ").replace(/[^A-Z0-9]+/g, " ").trim().replace(/\b(?:Q|P|N|D|L|TIN|JM|150|2L)\s*$/, "").replace(/\s+/g, "");
+  let brand = String(value || "").toUpperCase().replace(/&/g, " AND ").replace(/[^A-Z0-9]+/g, " ").trim().replace(/\b(?:Q|P|N|D|L|TIN|JM|150|2L)\s*$/, "").replace(/\s+/g, "");
+  brand = brand.replace(/\d{2,4}ML$/, "");
+  const aliases = {
+    MHOUSEORANGE: "MHORANGE", MANSIONHOUSE: "MH", TEACHERSHIGHLAND: "TEACHERS",
+    TEACHERS50YEARS: "TEACHERS50", TEACHERS12YEARS: "TEACHERS12Y", OLDADMIRAL: "OLDADM",
+    ROYALCHALLENGE: "ROYALCHABLENDED", ICONIQWHITE: "ICONIQ", SILVERSTRIPS: "SILVER",
+    KYRA: "KYRARED", MMLEMONJAMUN: "MMJAMUNVODKA",
+    "8PM": "8PMRESERVE", MC: "MCWH", OC: "OCELE", BUDMANGUM: "BUDMAG",
+    BUDWISERMAG: "BUDMAG", BUDWISERPRE: "BUDPRE", HENKENS: "HEINEKEN",
+    "100PIPERS8YEARS": "100PIPERS",
+  };
+  return aliases[brand] || brand;
 }
 function findExactRateId(row) {
   const candidates = state.rates.filter(rate => normalizeUiSize(rate.size) === normalizeUiSize(row.size) && normalizeUiBrand(rate.name) === normalizeUiBrand(row.brand));
@@ -271,22 +329,33 @@ function manualEntryForm(documentId, pageNumber) {
     ["sold", "Sold", "number", false], ["amount", "Written amount", "number", false],
   ];
   const controls = fields.map(([name, label, type, required]) => '<div class="verify-field"><label for="manual-' + name + '">' + label + '</label><input id="manual-' + name + '" name="' + name + '" type="' + type + '"' + (type === "number" ? ' min="0" step="any"' : "") + (required ? " required" : "") + (name === "category" ? ' value="Register entries"' : "") + ' autocomplete="off"></div>').join("");
-  return '<section class="panel" style="margin-top:16px"><div class="panel-header"><h2>Enter a brand manually</h2></div><div class="panel-body"><p>Use the scanned page at left to enter the handwritten values. This works without paid OCR credits; GB is recorded only.</p><form id="manual-entry-form" data-document="' + esc(documentId) + '" data-page="' + pageNumber + '"><div class="verify-fields">' + controls + '</div><button class="button button-primary button-small" type="submit">Add row and calculate</button></form></div></section>';
+  return '<details class="manual-entry-details" style="margin-top:16px"><summary>Manual entry (advanced)</summary><section class="panel"><div class="panel-header"><h2>Enter a brand manually</h2></div><div class="panel-body"><p>Use this only if automatic reading is unavailable. GB is recorded for reference.</p><form id="manual-entry-form" data-document="' + esc(documentId) + '" data-page="' + pageNumber + '"><div class="verify-fields">' + controls + '</div><button class="button button-primary button-small" type="submit">Add row and calculate</button></form></div></section></details>';
 }
 function cashSummaryForm(page) {
   const value = { ...(page.dailySummary || {}), ...(page.correctedSummary || {}) };
-  const counterRows = value.counterRows?.length ? value.counterRows : Array.from({ length: 5 }, () => ({ paymentType: "", counter1: null, counter2: null }));
-  let html = '<section class="panel" style="margin-top:16px"><div class="panel-header"><div><h2>Page 8 cash and payment summary</h2><div class="table-sub bilingual">Compare the handwritten figures before confirming. / చేతిరాత మొత్తాలను పరిశీలించి నిర్ధారించండి.</div></div>' + pill(page.summaryStatus || "NEEDS REVIEW") + '</div><div class="panel-body"><form data-summary-form data-counter-count="' + counterRows.length + '"><div class="verify-fields">';
+  const blankMeansZero = !value.reviewNotes?.length && Number(value.confidence) >= 0.65;
+  const paymentTypes = ["PhonePe", "Paytm", "Bharath Pay", "Swipe Card"];
+  const savedCounters = value.counterRows || [];
+  const counterRows = paymentTypes.map((paymentType, index) => {
+    const match = savedCounters.find(row => String(row.paymentType || "").toLowerCase().replace(/[^a-z]/g, "") === paymentType.toLowerCase().replace(/[^a-z]/g, "")) || savedCounters[index];
+    return { paymentType, counter1: match?.counter1 ?? (blankMeansZero ? 0 : null), counter2: match?.counter2 ?? (blankMeansZero ? 0 : null) };
+  });
+  const cashMatched = page.dailySummaryStatus === "CORRECT";
+  let html = '<section class="panel cash-summary-panel"><div class="panel-header"><div><h2>Page 8 final cash check</h2><div class="table-sub">Four payment totals + Other Cash + Expenditure + Balance + Cash = Written Total</div></div>' + pill(cashMatched ? "MATCHED" : page.dailySummaryStatus || "NEEDS INPUT") + '</div><div class="panel-body">';
+  const cashResultClass = page.dailySummaryStatus === "CORRECT" ? "status-correct" : page.dailySummaryStatus === "ERROR" ? "status-error" : "status-review";
+  html += cashMatched ? '<p class="cash-summary-result status-correct">Matched · Calculated ' + money(page.dailySummaryResult?.expectedTotal) + ' · Written ' + money(value.total) + '</p>' : '<p class="cash-summary-result ' + cashResultClass + '">' + esc(page.dailySummaryResult?.explanation || "Enter the unclear values to check this total.") + '</p>';
+  html += '<details class="cash-edit-details"' + (cashMatched ? "" : " open") + '><summary>Edit cash values</summary><form data-summary-form data-counter-count="' + counterRows.length + '"><div class="verify-fields">';
   for (let index = 0; index < counterRows.length; index++) {
     const row = counterRows[index];
-    html += '<div class="verify-field"><label>Payment type</label><input name="payment-type-' + index + '" placeholder="e.g. PhonePe" value="' + esc(row.paymentType ?? "") + '"></div>';
+    html += '<div class="verify-field"><label>' + esc(row.paymentType) + '</label><input type="hidden" name="payment-type-' + index + '" value="' + esc(row.paymentType) + '"></div>';
     html += '<div class="verify-field"><label>Counter 1</label><input name="counter-' + index + '-one" value="' + esc(row.counter1 ?? "") + '"></div>';
     html += '<div class="verify-field"><label>Counter 2</label><input name="counter-' + index + '-two" value="' + esc(row.counter2 ?? "") + '"></div>';
   }
   for (const [key, label] of [["otherCash","Other Cash"],["expenditure","Expenditure"],["balance","Balance"],["cash","Cash"],["total","Written Total"]]) {
-    html += '<div class="verify-field"><label>' + label + '</label><input name="' + key + '" value="' + esc(value[key] ?? "") + '"></div>';
+    const fieldValue = value[key] ?? (blankMeansZero && key !== "total" ? 0 : "");
+    html += '<div class="verify-field"><label>' + label + '</label><input name="' + key + '" value="' + esc(fieldValue) + '"></div>';
   }
-  html += '</div><div class="notice warning" style="margin:13px 0 0">' + esc(page.dailySummaryResult?.explanation || "Cash total rule is waiting for confirmation.") + '</div><div class="verify-actions"><button type="button" class="button button-primary button-small" data-confirm-summary>Confirm cash figures</button><button type="button" class="button button-secondary button-small" data-review-summary>Keep for review</button></div></form></div></section>';
+  html += '</div><div class="verify-actions"><button type="submit" class="button button-primary button-small">Save and recalculate</button></div></form></details></div></section>';
   return html;
 }
 function updateHighlight() {
@@ -328,37 +397,70 @@ async function saveCashSummary(confirmed) {
   await api("/api/documents/" + encodeURIComponent(state.verifyDocId) + "/pages/" + state.verifyPage + "/summary", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ summary, confirmed }),
   });
+  state.calculatedDocId = state.verifyDocId;
   await render();
   toast(confirmed ? "Cash figures saved for checking." : "Cash figures saved for review.");
 }
+async function savePageTotalOverride(pageNumber, confirmed) {
+  await api("/api/documents/" + encodeURIComponent(state.resultDocId) + "/pages/" + pageNumber + "/total-override", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmed }),
+  });
+  toast(confirmed ? "Page total marked correct." : "Page total confirmation removed.");
+  await render();
+}
 
 async function renderResults() {
-  if (!state.resultDocId && state.documents.length) state.resultDocId = state.documents[0].id;
-  let html = heading("Calculation results", "Each readable brand is checked independently. Preliminary OCR results stay out of verified totals until you confirm the handwriting, and an error on one brand does not stop the others.");
+  if (!state.resultDocId && state.documents.length) state.resultDocId = defaultRegisterDocumentId();
+  let html = heading("Register check results", "Automatic checks for every brand, every page total, and the final cash total.");
   if (!state.resultDocId) {
-    content.innerHTML = html + '<div class="panel empty-state"><h2>No PDF results yet</h2><p>Upload a daily register, read it, and confirm the handwriting first.</p><button class="button button-primary" data-go="upload">Upload Daily PDFs</button></div>';
+    content.innerHTML = html + '<div class="panel empty-state"><h2>No PDF results yet</h2><p>Upload a daily register and choose “Read all pages” to see its calculation results.</p><button class="button button-primary" data-go="upload">Upload Daily PDFs</button></div>';
     return;
   }
   const report = await api("/api/documents/" + encodeURIComponent(state.resultDocId) + "/results");
   state.report = report;
+  state.calculatedDocId = state.resultDocId;
+  if (report.documentType && report.documentType !== "daily_register") {
+    html += '<div class="notice warning">This file is identified as ' + esc(report.documentType.replace("_", " ")) + ". Register stock calculations are not applied to this file. Choose an 8-page daily register from the PDF list to check brand calculations.</div>";
+  }
   html += '<div class="toolbar"><label class="field" style="min-width:300px;margin:0"><span class="field-label">PDF file</span><select id="result-document" class="control-select">' + docOptions(state.resultDocId) + "</select></label><span class=\"spacer\"></span>";
   html += '<button class="button button-secondary" data-download-doc-xlsx="' + esc(state.resultDocId) + '">Download Excel</button><button class="button button-secondary" data-download-doc-pdf="' + esc(state.resultDocId) + '">Download PDF</button><button class="button button-primary" data-save-report="' + esc(state.resultDocId) + '">Save report</button></div>';
+  const finalStatus = report.summary.finalCheckStatus || "NEEDS INPUT";
+  html += '<section class="final-check-banner ' + (finalStatus === "ERROR FOUND" ? "final-check-error" : finalStatus === "NO ERRORS FOUND" ? "final-check-match" : "final-check-pending") + '"><div><strong>' + esc(finalStatus) + '</strong><p>' + esc(report.summary.finalCheckExplanation || "The checks are still running.") + '</p></div></section>';
   html += '<div class="summary-grid-small">';
-  html += summaryBox("Correct brands", report.summary.correct, "status-correct");
-  html += summaryBox("Calculation errors", report.summary.errors, "status-error");
-  html += summaryBox("Needs review", report.summary.needsReview, "status-review");
-  html += summaryBox("Page total errors", report.summary.pageErrors, report.summary.pageErrors ? "status-error" : "");
-  html += summaryBox("Verified sales", money(report.summary.verifiedSales), "");
-  html += summaryBox("Verified closing stock", money(report.summary.verifiedStock), "");
-  html += summaryBox("Unverified amounts", money(report.summary.unverifiedRecorded), "");
+  html += summaryBox("Brands matching calculations", report.summary.mathMatches, "status-correct");
+  html += summaryBox("Brands with math errors", report.summary.mathMismatches, report.summary.mathMismatches ? "status-error" : "");
+  html += summaryBox("Government totals matched", report.summary.pagesMatching, "status-correct");
+  html += summaryBox("Pages with total errors", report.summary.pagesMismatching, report.summary.pagesMismatching ? "status-error" : "");
+  html += summaryBox("Unread/incomplete checks", (report.summary.rowsNeedingInput || 0) + (report.summary.pageChecksNeedingInput || 0) + (report.summary.pagesNeedingRead || 0) + (report.summary.cashNeedsInput ? 1 : 0), "status-review");
+  const cashStatus = report.summary.dailyCashStatus === "CORRECT" ? "MATCHED" : report.summary.dailyCashStatus === "ERROR" ? "MISMATCH" : "NEEDS INPUT";
+  html += summaryBox("Final cash total", cashStatus, report.summary.dailyCashStatus === "ERROR" ? "status-error" : report.summary.dailyCashStatus === "CORRECT" ? "status-correct" : "status-review");
   html += "</div>";
-  html += '<div class="panel" style="margin-top:18px"><div class="panel-header"><h2>Page totals</h2><span>Each register page stays separate in Excel</span></div><div class="table-wrap"><table><thead><tr><th>Page</th><th>Category</th><th>Handwritten total</th><th>Confirmed total</th><th>Closing stock</th><th>Check</th><th>Cash summary</th></tr></thead><tbody>';
-  html += report.pages.map(page => '<tr><td>' + page.pageNumber + '</td><td>' + esc(page.category) + '</td><td>' + money(page.handwrittenTotal) + '</td><td>' + money(page.verifiedAmountTotal) + '</td><td>' + money(page.verifiedStockTotal) + '</td><td>' + pill(page.totalStatus) + '</td><td>' + (page.dailySummary ? pill(page.dailySummaryStatus) : "—") + '</td></tr>').join("");
+  html += '<div class="panel results-pages-panel" style="margin-top:18px"><div class="panel-header"><h2>Page totals</h2><span>Page 8 is shown first because it contains the final totals.</span></div><div class="results-table-wrap"><table class="page-totals-table"><thead><tr><th>Page</th><th>Category</th><th>Brand amounts</th><th>Calculated sales</th><th>Written total</th><th>Check</th><th>Details</th><th>Cash</th><th></th></tr></thead><tbody>';
+  const orderedPages = [...report.pages].sort((left, right) => (right.pageNumber === 8) - (left.pageNumber === 8) || left.pageNumber - right.pageNumber);
+  html += orderedPages.map(page => {
+    const isMismatch = page.pageTotalStatus === "MISMATCH";
+    const confirmedCorrect = page.pageTotalStatus === "CONFIRMED CORRECT";
+    const pageAction = isMismatch
+      ? '<button class="button button-secondary button-small" data-confirm-page-total="' + page.pageNumber + '">Mark total correct</button>'
+      : confirmedCorrect ? '<button class="link-button" data-clear-page-total="' + page.pageNumber + '">Undo</button>' : "";
+    const detailText = isMismatch || confirmedCorrect || page.pageTotalStatus === "NEEDS INPUT" ? page.totalExplanation : "Matched";
+    const cashText = page.dailySummary ? mathStatusLabel(page.dailySummaryStatus === "CORRECT" ? "MATCH" : page.dailySummaryStatus === "ERROR" ? "MISMATCH" : "NEEDS INPUT") : page.pageNumber === 8 ? "NEEDS INPUT" : "—";
+    const pageLabel = confirmedCorrect ? "CONFIRMED CORRECT" : page.pageTotalStatus === "NEEDS INPUT" && page.writtenTotalCheck === "MATCH" ? "AMOUNTS MATCH" : mathStatusLabel(page.pageTotalStatus || "NEEDS INPUT");
+    return '<tr class="' + (isMismatch ? "calculation-error-row" : "") + '"><td>' + (page.pageNumber === 8 ? '<strong>8 · TOTALS</strong>' : page.pageNumber) + '</td><td>' + esc(page.category) + '</td><td>' + money(page.writtenAmountTotal) + '</td><td>' + money(page.expectedPageTotal) + '</td><td>' + money(page.handwrittenTotal) + '</td><td>' + pill(pageLabel) + '</td><td class="page-total-reason">' + esc(detailText) + '</td><td>' + (cashText === "—" ? "—" : pill(cashText)) + '</td><td><button class="link-button" data-review-page="' + page.pageNumber + '">View</button> ' + pageAction + '</td></tr>';
+  }).join("");
   html += '</tbody></table></div></div>';
   const resultCategories = ["All categories", ...new Set(report.rows.map(row => row.category || "Unassigned"))];
-  html += '<div class="toolbar" style="margin-top:22px"><h2 style="margin:0">Brand-by-brand checks</h2><span class="spacer"></span><input class="control-input" style="max-width:250px" id="result-brand-search" placeholder="Search brand" value="' + esc(state.resultBrandSearch) + '"><label class="field" style="min-width:200px;margin:0"><span class="field-label">Show status</span><select id="result-status" class="control-select">' + ["All statuses","CORRECT","ERROR","NEEDS REVIEW"].map(status => '<option' + (status === state.resultStatus ? " selected" : "") + ">" + status + "</option>").join("") + '</select></label><label class="field" style="min-width:190px;margin:0"><span class="field-label">Category</span><select id="result-category" class="control-select">' + resultCategories.map(category => '<option' + (category === state.resultCategory ? " selected" : "") + ">" + esc(category) + "</option>").join("") + "</select></label></div>";
-  html += '<div class="panel"><div class="table-wrap"><table id="results-table"><thead><tr><th>Page</th><th>Brand</th><th>Size</th><th>OB</th><th>RB</th><th>CB</th><th>Rate</th><th>Sold</th><th>Written amount</th><th>Expected</th><th>Stock value</th><th>Status</th><th>Why / next step</th><th></th></tr></thead><tbody>';
-  html += report.rows.length ? report.rows.map(row => '<tr data-result-row data-status="' + esc(row.status) + '" data-category="' + esc(row.category || "Unassigned") + '" data-brand="' + esc(row.brand) + '"><td>' + row.pageNumber + '</td><td><div class="table-main">' + esc(row.brand) + '</div><div class="table-sub">' + esc(row.category) + '</div></td><td>' + esc(row.size) + '</td><td>' + esc(row.ob) + '</td><td>' + esc(row.rb) + '</td><td>' + esc(row.cb) + '</td><td>' + money(row.governmentRate) + '</td><td>' + esc(row.sold) + '</td><td>' + money(row.amount) + '</td><td>' + money(row.expectedAmount) + '</td><td>' + money(row.stockValue) + '</td><td>' + pill(row.status) + '</td><td class="result-explanation">' + esc(row.explanation) + '</td><td><button class="link-button" data-open-row="' + esc(row.id) + '" data-open-page="' + row.pageNumber + '">Review</button></td></tr>').join("") : '<tr><td colspan="14" class="table-empty">No entries have been extracted yet. Open Verify Extracted Data and read the PDF.</td></tr>';
+  html += '<div class="toolbar" style="margin-top:22px"><h2 style="margin:0">Brand checks</h2><span class="spacer"></span><input class="control-input" style="max-width:250px" id="result-brand-search" placeholder="Search brand or sub-brand" value="' + esc(state.resultBrandSearch) + '"><label class="field" style="min-width:200px;margin:0"><span class="field-label">Show status</span><select id="result-status" class="control-select">' + ["All statuses","MATH MATCH","MATH MISMATCH","NEEDS INPUT"].map(status => '<option value="' + esc(status) + '"' + (status === state.resultStatus ? " selected" : "") + ">" + esc(status === "All statuses" ? status : mathStatusLabel(status)) + "</option>").join("") + '</select></label><label class="field" style="min-width:190px;margin:0"><span class="field-label">Category</span><select id="result-category" class="control-select">' + resultCategories.map(category => '<option' + (category === state.resultCategory ? " selected" : "") + ">" + esc(category) + "</option>").join("") + "</select></label></div>";
+  html += '<div class="panel"><div class="results-table-wrap"><table id="results-table"><thead><tr><th>Page</th><th>Brand / size</th><th>OB</th><th>RB</th><th>CB</th><th>Rate</th><th>Sold</th><th>Amount</th><th>Status</th><th>Reason</th><th></th></tr></thead><tbody>';
+  html += report.rows.length ? report.rows.map(row => {
+    const visibleStatus = row.displayStatus || row.automaticStatus || "NEEDS INPUT";
+    const explanation = visibleStatus === "MATH MATCH" ? "—" : [row.explanation, row.reviewNotes?.length ? "Reading note: " + row.reviewNotes.join("; ") : ""].filter(Boolean).join(" ");
+    const rowClass = visibleStatus === "MATH MISMATCH" ? "calculation-error-row" : "";
+    const fixAction = visibleStatus === "MATH MATCH" ? "" : '<button class="link-button" data-open-row="' + esc(row.id) + '" data-open-page="' + row.pageNumber + '">Review row</button>';
+    const product = esc(row.brand) + (row.size ? ' · ' + esc(row.size) : row.matchedRateSize ? ' · ' + esc(row.matchedRateSize) : "");
+    const rateText = row.governmentRate != null ? money(row.governmentRate) : money(row.rate);
+    return '<tr class="' + rowClass + '" data-result-row data-status="' + esc(visibleStatus) + '" data-category="' + esc(row.category || "Unassigned") + '" data-brand="' + esc(row.brand) + '"><td>' + row.pageNumber + '</td><td><div class="table-main">' + product + '</div></td><td>' + esc(row.ob ?? "—") + '</td><td>' + esc(row.rb ?? "—") + '</td><td>' + esc(row.cb ?? "—") + '</td><td>' + rateText + '</td><td>' + esc(row.sold ?? "—") + '</td><td>' + money(row.amount) + '</td><td>' + pill(mathStatusLabel(visibleStatus)) + '</td><td class="result-explanation">' + esc(explanation) + '</td><td>' + fixAction + '</td></tr>';
+  }).join("") : '<tr><td colspan="11" class="table-empty">No brands were read. Open the register and choose “Read all pages”.</td></tr>';
   html += "</tbody></table></div></div>";
   content.innerHTML = html;
   applyResultFilters();
@@ -430,19 +532,19 @@ async function renderSettings() {
   const data = await api("/api/settings");
   const formulas = data.formulas;
   const hosted = data.deploymentMode === "hosted";
-  let html = heading("Settings", hosted ? "This website is hosted securely. Uploaded records are kept in its persistent storage." : "Keep the website simple and private on this computer. The original PDFs and saved reports remain in the local data folder.");
+  let html = heading("Settings", hosted ? "This website is hosted online. Uploaded records are kept in its server storage." : "Keep the website on this computer. The original PDFs and saved reports remain in the local data folder.");
   html += '<div class="settings-grid"><section class="panel"><div class="panel-header"><h2>Calculation rules</h2></div><div class="panel-body">';
   html += settingCheck("soldFormulaEnabled", "Check sold quantity", "Compare handwritten Sold with OB + RB − CB.", formulas.soldFormulaEnabled);
   html += settingCheck("amountFormulaEnabled", "Check written amount", "Compare the written amount with Sold × approved rate.", formulas.amountFormulaEnabled);
   html += settingCheck("stockValueEnabled", "Calculate closing stock value", "Calculate CB × approved rate for every confirmed brand.", formulas.stockValueEnabled);
-  html += settingCheck("cashSummaryFormulaEnabled", "Check the page 8 cash total", "Compare TOTAL with payment amounts, Other Cash, Expenditure, Balance, and Cash. This check stays off until you confirm the rule.", formulas.cashSummaryFormulaEnabled);
+  html += settingCheck("cashSummaryFormulaEnabled", "Check the page 8 cash total", "Add both counters for PhonePe, Paytm, Bharath Pay and Swipe Card, plus Other Cash, Expenditure, Balance, and Cash; compare with TOTAL.", formulas.cashSummaryFormulaEnabled);
   html += '<button class="button button-primary" id="save-settings" style="margin-top:14px">Save calculation settings</button>';
   html += '<div class="subsection"><h3>Report totals</h3><p class="bilingual">Each source page has its own subtotal check. Confirmed rows only appear in verified totals. Error and review rows remain visible separately.</p><p class="telugu">ప్రతి పేజీ మొత్తాన్ని విడిగా తనిఖీ చేస్తుంది. నిర్ధారించిన వరుసలే ధృవీకరించిన మొత్తాల్లో చేరతాయి.</p></div></div></section>';
-  html += '<section class="panel"><div class="panel-header"><h2>Handwriting recognition</h2></div><div class="panel-body"><div class="subsection"><h3>Connection</h3><p>' + (data.ocrConfigured ? "Connected using model " + esc(data.model) + "." : "Not connected yet. Add your private API key to enable automatic reading.") + '</p><p class="muted">The API key is read by the server and is never shown on this page.</p></div>';
+  html += '<section class="panel"><div class="panel-header"><h2>Handwriting recognition</h2></div><div class="panel-body"><div class="subsection"><h3>Connection</h3><p>' + (data.ocrConfigured ? "Connected to " + esc(data.provider) + " using " + esc(data.model) + "." : "Not connected yet. Ask the site manager to add the free Google Gemini key once.") + '</p><p class="muted">The key stays on the server. Older users do not need to enter it.</p></div>';
   html += hosted
-    ? '<div class="subsection"><h3>Set up the handwriting service</h3><p>Add <code>OPENAI_API_KEY</code> to this service’s Environment settings in Render, then redeploy.</p><p class="notice warning">Each page image is sent to the selected vision service for transcription. Unclear values remain marked for review.</p></div>'
-    : '<div class="subsection"><h3>Set up the handwriting service</h3><ol><li>Copy <code>.env.example</code> to a new file named <code>.env</code>.</li><li>Add your OpenAI API key after <code>OPENAI_API_KEY=</code>.</li><li>Save the file and restart this website.</li></ol><p class="notice warning">Each page image is sent to the selected vision service for transcription. Unclear values remain marked for review.</p></div>';
-  html += '<div class="subsection"><p>You can skip the paid handwriting service and enter each brand from the scanned page manually. Calculation checks run locally without API credits.</p></div>';
+    ? '<div class="subsection"><h3>Set up the handwriting service</h3><p>Create a Gemini API key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>, then add <code>GEMINI_API_KEY</code> to the Render service’s Environment settings and redeploy. Do not enable paid billing if you need to keep API usage free.</p><p class="notice warning">Each page image is sent to Google for transcription. Google says free-tier content may be used to improve its products. The free tier has usage limits; if a limit is reached, remaining pages stop and can be retried later.</p></div>'
+    : '<div class="subsection"><h3>Set up the handwriting service</h3><ol><li>Create a Gemini API key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>.</li><li>Copy <code>.env.example</code> to a new file named <code>.env</code>.</li><li>Add the key after <code>GEMINI_API_KEY=</code>, save, and restart the website.</li></ol><p class="notice warning">Each page image is sent to Google for transcription. Google says free-tier content may be used to improve its products. The free tier has usage limits; if a limit is reached, remaining pages stop and can be retried later.</p></div>';
+  html += '<div class="subsection"><p>Arithmetic runs automatically on the website. Red means a formula mismatch; orange means the page or a value could not be read completely. Open only those rows and save a correction if the handwriting reader got a number wrong.</p></div>';
   html += '<div class="subsection"><h3>Local storage</h3><p>' + esc(data.storagePath) + '</p><p>Workbook version: ' + esc(state.rateVersion?.label || "Not loaded") + '</p></div></div></section></div>';
   content.innerHTML = html;
 }
@@ -453,9 +555,14 @@ function settingCheck(name, title, detail, checked) {
 async function startExtraction(documentId) {
   try {
     const doc = state.documents.find(item => item.id === documentId);
-    if (doc?.entryCount > 0 && !confirm("Reading the PDF again can replace existing rows on pages that are read successfully. Continue?")) return;
+    if (doc?.entryCount > 0 && !confirm("This PDF already has read pages. Continue? The app will keep those pages and retry only pages that are still unread.")) return;
+    if (state.verifyDocId !== documentId) state.verifyPage = 1;
+    state.verifyDocId = documentId;
+    state.resultDocId = documentId;
+    state.calculatedDocId = "";
+    state.selectedEntry = "";
     const result = await api("/api/documents/" + encodeURIComponent(documentId) + "/extract", { method: "POST" });
-    state.currentJob = { id: result.jobId, documentId, current: 0, total: result.pageCount, completed: 0 };
+    state.currentJob = { id: result.jobId, documentId, filename: doc?.filename, status: "running", current: 0, total: result.pageCount, completed: 0 };
     toast("Started reading the pages. You can continue reviewing while it works.");
     pollJob(result.jobId);
     if (state.route !== "verify") nav("verify");
@@ -466,12 +573,18 @@ async function pollJob(jobId) {
   try {
     const job = await api("/api/jobs/" + encodeURIComponent(jobId));
     state.currentJob = job;
-    if (state.route === "verify") render();
+    const progress = state.route === "verify" ? $("#job-progress") : null;
+    if (progress) {
+      const filename = job.filename || state.documents.find(item => item.id === job.documentId)?.filename || "PDF";
+      progress.textContent = "Reading " + filename + ": page " + job.current + " of " + job.total + "… " + job.completed + " completed.";
+    }
     if (job.status === "running") return setTimeout(() => pollJob(jobId), 1300);
     state.currentJob = null;
     await refreshWorkspace();
-    if (job.status === "done") toast("Handwriting reading finished. Review every row before saving a report.");
+    if (job.status === "done") toast("Reading finished. Automatic math matches and mismatches are on the Results page.");
+    else if (job.status === "partial") toast(job.error || "Some pages could not be read. Check the page notes.", true);
     else toast(job.error || "Some pages could not be read. Check the page notes.", true);
+    if (job.status === "done" || job.status === "partial") state.resultDocId = job.documentId;
     if (state.route === "verify" || state.route === "dashboard") render();
   } catch (error) { state.currentJob = null; toast(error.message, true); }
 }
@@ -498,6 +611,8 @@ async function saveEntry(entryId, confirmed) {
   const result = await api("/api/entries/" + encodeURIComponent(entryId) + "/verify", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fields, confirmed }),
   });
+  state.report = result.report;
+  state.calculatedDocId = state.verifyDocId;
   await refreshWorkspace();
   toast(confirmed ? "This row was checked: " + result.status : "Saved for review.");
   await render();
@@ -510,7 +625,10 @@ content.addEventListener("change", async event => {
     list.innerHTML = Array.from(target.files || []).map(file => '<div class="file-row"><span>▤</span><span class="file-row-name">' + esc(file.name) + '</span><span>' + Math.ceil(file.size / 1024 / 1024) + " MB</span></div>").join("");
   }
   if (target.id === "verify-document") {
-    state.verifyDocId = target.value; state.verifyPage = 1; state.selectedEntry = ""; return render();
+    state.verifyDocId = target.value;
+    const selectedDoc = state.documents.find(item => item.id === target.value);
+    state.verifyPage = selectedDoc?.pageCount >= 8 ? 8 : 1;
+    state.selectedEntry = ""; return render();
   }
   if (target.id === "result-document") { state.resultDocId = target.value; return render(); }
   if (target.id === "report-document") state.reportDocId = target.value;
@@ -546,16 +664,18 @@ content.addEventListener("click", async event => {
   if (!button) return;
   try {
     if (button.dataset.go) return nav(button.dataset.go);
+    if (button.hasAttribute("data-back-results")) { state.resultDocId = state.verifyDocId; return nav("results"); }
     if (button.dataset.reviewDoc) { state.verifyDocId = button.dataset.reviewDoc; return nav("verify"); }
     if (button.dataset.extract) return startExtraction(button.dataset.extract);
     if (button.dataset.page) { state.verifyPage = Number(button.dataset.page); state.selectedEntry = ""; return render(); }
     if (button.dataset.entryCard) { state.selectedEntry = button.dataset.entryCard; return updateHighlight(); }
-    if (button.dataset.confirmEntry) return saveEntry(button.dataset.confirmEntry, true);
-    if (button.dataset.reviewEntry) return saveEntry(button.dataset.reviewEntry, false);
-    if (button.hasAttribute("data-confirm-summary")) return saveCashSummary(true);
-    if (button.hasAttribute("data-review-summary")) return saveCashSummary(false);
+    if (button.dataset.confirmPageTotal) return savePageTotalOverride(Number(button.dataset.confirmPageTotal), true);
+    if (button.dataset.clearPageTotal) return savePageTotalOverride(Number(button.dataset.clearPageTotal), false);
     if (button.dataset.openRow) {
       state.verifyDocId = state.resultDocId; state.verifyPage = Number(button.dataset.openPage); state.selectedEntry = button.dataset.openRow; return nav("verify");
+    }
+    if (button.dataset.reviewPage) {
+      state.verifyDocId = state.resultDocId; state.verifyPage = Number(button.dataset.reviewPage); state.selectedEntry = ""; return nav("verify");
     }
     if (button.dataset.rotate) {
       const current = state.pageRotation || 0;
@@ -606,6 +726,12 @@ content.addEventListener("click", async event => {
 content.addEventListener("submit", async event => {
   event.preventDefault();
   try {
+    if (event.target.matches("[data-entry-form]")) {
+      const button = event.submitter;
+      if (button) { button.disabled = true; button.textContent = "Saving…"; }
+      return await saveEntry(event.target.dataset.entryForm, true);
+    }
+    if (event.target.matches("[data-summary-form]")) return await saveCashSummary(true);
     if (event.target.id === "manual-entry-form") {
       const documentId = event.target.dataset.document;
       const pageNumber = Number(event.target.dataset.page);
@@ -624,6 +750,9 @@ content.addEventListener("submit", async event => {
       const result = await api("/api/uploads", { method: "POST", body: form });
       await refreshWorkspace(); toast(result.files.length + " PDF file(s) saved.");
       state.verifyDocId = result.files[0]?.id || state.verifyDocId;
+      const uploadedDoc = state.documents.find(item => item.id === state.verifyDocId);
+      state.verifyPage = uploadedDoc?.pageCount >= 8 ? 8 : 1;
+      state.resultDocId = result.files[0]?.id || state.resultDocId;
       return nav("verify");
     }
     if (event.target.id === "add-rate-form") {
@@ -644,7 +773,10 @@ content.addEventListener("submit", async event => {
       target.innerHTML += "</div>";
       return;
     }
-  } catch (error) { toast(error.message, true); }
+  } catch (error) {
+    if (event.submitter) { event.submitter.disabled = false; event.submitter.textContent = "Save and recalculate"; }
+    toast(error.message, true);
+  }
 });
 content.addEventListener("click", async event => {
   const button = event.target.closest("[data-commit-rates]");
@@ -657,6 +789,12 @@ content.addEventListener("click", async event => {
 });
 
 document.querySelectorAll(".nav-item").forEach(button => button.addEventListener("click", () => nav(button.dataset.route)));
+$("#signout-button").addEventListener("click", async () => {
+  try {
+    await api("/api/auth/logout", { method: "POST" });
+    window.location.replace("/login");
+  } catch (error) { toast(error.message, true); }
+});
 $("#theme-toggle").addEventListener("click", () => {
   const dark = document.body.dataset.theme !== "dark";
   document.body.dataset.theme = dark ? "dark" : "light";
@@ -677,6 +815,19 @@ if (dropZone) {
     if (files?.length) { input.files = files; input.dispatchEvent(new Event("change", { bubbles: true })); }
   });
 }
-api("/api/dashboard").then(data => { state.dashboard = data; state.documents = data.documents; state.rates = data.rates.rows; state.rateVersion = data.rates.version; state.reports = data.reports; render(); })
-  .catch(error => { content.innerHTML = '<div class="notice error">' + esc(error.message) + "</div>"; });
+async function startApp() {
+  try {
+    const session = await api("/api/auth/session");
+    if (session.enabled && !session.authenticated) { window.location.replace("/login"); return; }
+    state.authEnabled = session.enabled;
+    $("#signout-button").hidden = !state.authEnabled;
+    const data = await api("/api/dashboard");
+    state.dashboard = data; state.documents = data.documents; state.rates = data.rates.rows;
+    state.rateVersion = data.rates.version; state.reports = data.reports;
+    render();
+  } catch (error) {
+    content.innerHTML = '<div class="notice error">' + esc(error.message) + "</div>";
+  }
+}
+startApp();
 

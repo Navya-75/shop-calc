@@ -18,18 +18,19 @@ function pageHtml(page) {
     const soldLabel = original.sold != null && String(original.sold) !== String(row.sold) ? String(original.sold) + " → " + String(row.sold) : row.sold;
     const amountLabel = original.amount != null && String(original.amount) !== String(row.amount) ? money(original.amount) + " → " + money(row.amount) : money(row.amount);
     const values = [
-      brandLabel, sizeLabel, row.ob, row.rb, row.gb, row.cb, money(row.governmentRate),
-      soldLabel, amountLabel, money(row.expectedAmount), money(row.difference), money(row.stockValue),
+      brandLabel, sizeLabel, row.ob, row.rb, row.gb, row.cb, row.calculatedClosing, money(row.governmentRate),
+      soldLabel, row.calculatedSold, amountLabel, money(row.expectedAmount), money(row.difference), money(row.stockValue),
     ];
     const cells = values.map(value => "<td>" + escapeHtml(value) + "</td>").join("");
-    const statusClass = row.status === "CORRECT" ? "good" : row.status === "ERROR" ? "bad" : "review";
-    const explanation = row.explanation ? '<tr class="row-explanation"><td colspan="13"><strong>Why / next step:</strong> ' + escapeHtml(row.explanation) + "</td></tr>" : "";
-    return "<tr>" + cells + '<td class="status ' + statusClass + '">' + escapeHtml(row.status) + "</td></tr>" + explanation;
+    const displayStatus = row.displayStatus || row.status;
+    const statusClass = displayStatus === "CORRECT" ? "good" : displayStatus === "ERROR" || displayStatus === "POSSIBLE ERROR" ? "bad" : "review";
+    const explanation = row.explanation ? '<tr class="row-explanation"><td colspan="15"><strong>Why / next step:</strong> ' + escapeHtml(row.explanation) + "</td></tr>" : "";
+    return "<tr>" + cells + '<td class="status ' + statusClass + '">' + escapeHtml(displayStatus) + "</td></tr>" + explanation;
   }).join("");
   let html = '<section class="report-page"><h2>Page ' + page.pageNumber + ": " + escapeHtml(page.category || "Register entries") + "</h2>";
-  html += '<div class="subline">Handwritten page total: ' + money(page.handwrittenTotal) + " &nbsp; | &nbsp; Calculated total for confirmed entries: " + money(page.verifiedAmountTotal) + " &nbsp; | &nbsp; Stock value: " + money(page.verifiedStockTotal) + "</div>";
-  html += "<table><thead><tr><th>Brand (OCR → corrected)</th><th>Size</th><th>OB</th><th>RB</th><th>GB</th><th>CB</th><th>Rate</th><th>Sold (OCR → corrected)</th><th>Amount (OCR → corrected)</th><th>Expected amount</th><th>Difference</th><th>Stock value</th><th>Status</th></tr></thead><tbody>";
-  html += rows || '<tr><td colspan="13">No product rows were extracted from this page.</td></tr>';
+  html += '<div class="subline">Handwritten page total: ' + money(page.handwrittenTotal) + " &nbsp; | &nbsp; Calculated sales for confirmed entries: " + money(page.verifiedAmountTotal) + " &nbsp; | &nbsp; Closing stock value (CB × rate): " + money(page.verifiedStockTotal) + "</div>";
+  html += "<table><thead><tr><th>Brand (OCR → corrected)</th><th>Size</th><th>OB</th><th>RB</th><th>GB</th><th>CB written</th><th>CB from OB + RB − Sold</th><th>Approved rate</th><th>Sold written</th><th>Sold from OB + RB − CB</th><th>Sales amount written</th><th>Sales amount (Sold × rate)</th><th>Difference</th><th>Closing stock value (CB × rate)</th><th>Status</th></tr></thead><tbody>";
+  html += rows || '<tr><td colspan="15">No product rows were extracted from this page.</td></tr>';
   html += "</tbody></table>";
   if ((page.notes || []).length) html += '<p class="notes">Page notes: ' + escapeHtml(page.notes.join("; ")) + "</p>";
   if (page.dailySummary) {
@@ -65,6 +66,8 @@ function makeHtml(report) {
   html += '<b>Rate version:</b> ' + escapeHtml(report.rateVersionLabel || "Not available") + ' &nbsp; <b>Created:</b> ' + escapeHtml(report.createdAt || "") + "</div>";
   html += '<h2>Summary / <span class="telugu">సారాంశం</span></h2><div class="summary-grid">';
   html += summaryCard("Verified product rows", "సరైన లెక్కలు", String(summary.correct || 0));
+  html += summaryCard("Preliminary math matches", "ప్రాథమికంగా సరిపోయిన లెక్కలు", String(summary.preliminaryMatches || 0));
+  html += summaryCard("Possible errors", "సాధ్యమైన తప్పులు", String(summary.possibleErrors || 0));
   html += summaryCard("Calculation errors", "తప్పులు", String(summary.errors || 0));
   html += summaryCard("Needs review", "సమీక్ష అవసరం", String(summary.needsReview || 0));
   html += summaryCard("Verified sales total", "ధృవీకరించిన అమ్మకాల మొత్తం", money(summary.verifiedSales));

@@ -42,20 +42,22 @@ On Windows, you can also double-click `Start Preview.cmd`. It starts the local s
 
 The first launch in this workspace creates a private local database, indexes the reference PDFs, and imports the 264 rates from the actual workbook. The original Excel and PDF files are not renamed, changed, or deleted. Those source files are excluded from GitHub, so a new Render deployment starts with an empty database; upload the rates workbook and daily PDFs in the website after deployment.
 
+The local server stays on this computer and does not require sign-in by default. To try the sign-in page locally, set `APP_USERNAME` and `APP_PASSWORD` in `.env`; use a password with at least 12 characters.
+
 ## Set up handwriting recognition
 
-The PDFs are scanned handwriting, so automatic reading uses a vision-capable API. The API key is used only by the local backend:
+The PDFs are scanned handwriting, so automatic reading uses Google Gemini's vision API. A Gemini free-tier key can be created in [Google AI Studio](https://aistudio.google.com/apikey). Keep the key private; it is used only by the server:
 
 1. Copy `.env.example` to `.env`.
-2. Put your key after `OPENAI_API_KEY=`.
+2. Put your Gemini key after `GEMINI_API_KEY=`.
 3. Save the file and restart the website.
 4. Open **Verify Extracted Data** and choose **Read all pages** for a PDF.
 
-The server renders each PDF page to a 2,400-pixel grayscale image before sending it for transcription. API results include a confidence estimate, but it is not a guarantee. Every row starts at **NEEDS REVIEW** and must be checked against the original page before it enters verified totals. The key is never sent to the browser. Set `OPENAI_VISION_MODEL` in `.env` if you want to use another image-capable model supported by the Responses API.
+The server renders each PDF page to an image before sending it to Google for transcription. Google says content sent through its free tier may be used to improve its products. The free tier has request limits; when a quota limit is reached, the website stops sending the remaining pages and shows the reason. Do not enable paid billing if the API must remain free. API results include a confidence estimate, but it is not a guarantee. Every row starts at **NEEDS REVIEW** and must be checked against the original page before it enters verified totals. The key is never sent to the browser. Set `GEMINI_VISION_MODEL` in `.env` to select another supported image-capable Gemini model.
 
-The handwriting API is optional. To avoid API charges, open **Verify Extracted Data**, read each scan, and enter product rows manually. The sales, stock, and error checks run locally. On page 8, payment labels and values can also be entered manually; the cash-total formula remains off until enabled in Settings.
+After a page is read, the results show preliminary matches and possible errors without requiring manual data entry. Preliminary handwriting readings are not counted as verified totals until confirmed. Manual entry is available as an advanced fallback. On page 8, the cash-total formula remains off until enabled in Settings. All arithmetic and rate comparisons run locally in the website; they do not use AI tokens.
 
-OpenAI API references: [image input](https://developers.openai.com/api/docs/guides/images-vision) and [structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
+Google API references: [Gemini pricing and free tier](https://ai.google.dev/gemini-api/docs/pricing) and [structured outputs](https://ai.google.dev/gemini-api/docs/structured-output).
 
 ## Reports and rate history
 
@@ -70,13 +72,19 @@ OpenAI API references: [image input](https://developers.openai.com/api/docs/guid
 
 This repository includes `Dockerfile` and `render.yaml`. The container installs Poppler for PDF pages, PowerShell for Excel import/export, ImageMagick for page rotation, Chromium for PDF reports, and Telugu fonts.
 
-The Render Blueprint uses a paid `0.5c-512mb` web service and a 1 GB persistent disk mounted at `/var/data`. Render's free web services do not support persistent disks, and their local files can be lost on restart or deploy. Review the plan and disk before creating the service.
+The Render Blueprint uses a paid `0.5c-512mb` web service and a 1 GB persistent disk mounted at `/var/data`. Render's free web services do not support persistent disks, and their local files can be lost on restart or deploy. Do not change this service to Render Free while it still stores the database and uploaded PDFs on its local disk.
 
-The service is reachable on the public internet and does not require a sign-in. Anyone with the service URL can view and change records, upload files, change rates, and download reports. When Render prompts for the optional handwriting-recognition secret, set:
+The service is reachable on the public internet and now requires a manager sign-in before any register, rate, or report data can be viewed. The default username is `manager`. Set a private password with at least 12 characters in Render's **Environment** settings as `APP_PASSWORD`; never put it in this repository or send it in chat. You can optionally set `APP_USERNAME` there to change the username. The hosted server will not start without `APP_PASSWORD`.
 
-- `OPENAI_API_KEY`: your private handwriting-recognition API key.
+When setting up the hosted service, configure these values in Render:
 
-Set the API key in Render's Environment settings only. Do not add API keys, PDFs, or Excel workbooks to GitHub. The app's Render configuration binds to `0.0.0.0`, uses `/var/data` for the database and uploaded files, and keeps the health check available at `/api/health`.
+- `APP_PASSWORD`: your private sign-in password, at least 12 characters.
+- `GEMINI_API_KEY`: your private Gemini API key.
+- `GEMINI_VISION_MODEL`: `gemini-3.1-flash-lite` (the default in `render.yaml`).
+
+Set passwords and API keys in Render's Environment settings only. Do not add credentials, PDFs, or Excel workbooks to GitHub. The app's Render configuration binds to `0.0.0.0`, uses `/var/data` for the database and uploaded files, and keeps the health check available at `/api/health`.
+
+For an existing Render service, add `APP_PASSWORD` manually in **Environment** before deploying. Render does not automatically add a new `sync: false` secret to an already-created Blueprint service.
 
 To deploy, connect the GitHub repository in Render and create a Blueprint from `render.yaml`. After the service is live, upload the government rate workbook from **Manage Government Rates**, then upload the daily PDFs. The reference files are deliberately not copied into the GitHub repository.
 
