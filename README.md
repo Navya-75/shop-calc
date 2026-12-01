@@ -74,7 +74,7 @@ This repository includes `Dockerfile` and `render.yaml`. The container installs 
 
 The Render Blueprint uses a paid `0.5c-512mb` web service and a 1 GB persistent disk mounted at `/var/data`. Render's free web services do not support persistent disks, and their local files can be lost on restart or deploy. Do not change this service to Render Free while it still stores the database and uploaded PDFs on its local disk.
 
-The service is reachable on the public internet and requires sign-in before any register, rate, or report data can be viewed. Anyone can create an account from the sign-in page. All accounts share the same shop records, rates, and reports; the app does not have separate private workspaces or email-based password recovery. Each account uses a username and a password with at least 12 characters.
+The service is reachable on the public internet and requires sign-in before any register, rate, or report data can be viewed. Anyone can create an account from the sign-in page. All accounts share the same shop records, rates, and reports; the app does not have separate private workspaces or email-based password recovery. Each account uses a username and a password with at least 6 characters.
 
 For automatic handwriting reading, configure these values in Render:
 

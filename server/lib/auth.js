@@ -9,7 +9,7 @@ const MAX_LOGIN_ATTEMPTS = 5;
 const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 const MAX_SIGNUPS_PER_WINDOW = 10;
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{3,30}$/;
-const PASSWORD_MIN_LENGTH = 12;
+const PASSWORD_MIN_LENGTH = 6;
 const PASSWORD_MAX_BYTES = 1024;
 const DUMMY_SALT = Buffer.from("hanuman-wines-login-check", "utf8");
 const sessions = new Map();
@@ -22,7 +22,7 @@ function validateAccount(username, password) {
   const cleanUsername = String(username ?? "").trim();
   const cleanPassword = String(password ?? "");
   if (!USERNAME_PATTERN.test(cleanUsername)) return { error: "Choose a username with 3–30 letters, numbers, dots, underscores, or hyphens." };
-  if (cleanPassword.length < PASSWORD_MIN_LENGTH) return { error: "Choose a password with at least 12 characters." };
+  if (cleanPassword.length < PASSWORD_MIN_LENGTH) return { error: "Choose a password with at least 6 characters." };
   if (Buffer.byteLength(cleanPassword, "utf8") > PASSWORD_MAX_BYTES) return { error: "That password is too long. Choose one under 1,024 bytes." };
   return { username: cleanUsername, password: cleanPassword };
 }
