@@ -504,7 +504,7 @@ async function renderResults() {
 }
 async function renderStock() {
   if (!state.resultDocId && state.documents.length) state.resultDocId = defaultRegisterDocumentId();
-  let html = heading("Stock in the shop", "Each brand’s stock value is calculated as CB × approved government rate. Amounts are grouped by register page.");
+  let html = heading("Stock in the shop", "Edit a brand’s CB or approved rate below. The stock amount recalculates automatically as CB × rate.");
   if (!state.resultDocId) {
     content.innerHTML = html + '<div class="panel empty-state"><h2>No register PDF yet</h2><p>Upload a register to see the stock value for each brand and page.</p><button class="button button-primary" data-go="upload">Upload Daily PDFs</button></div>';
     return;
@@ -535,14 +535,14 @@ async function renderStock() {
     const subtotalLabel = pageMissing ? "Partial page stock value" : "Page stock value";
     const pageTotal = pageValues.length ? money(pageCents / 100) : "—";
     let section = '<section class="panel stock-page-panel"><div class="panel-header"><h2>Page ' + page.pageNumber + (page.pageNumber === 8 ? " · TOTALS" : " · " + esc(page.category)) + '</h2><div class="stock-page-total"><span>' + subtotalLabel + '</span><strong>' + pageTotal + '</strong>' + (pageMissing ? '<small>' + pageMissing + " brand(s) need a CB or approved rate</small>" : "") + '</div></div>';
-    section += '<div class="table-wrap"><table><thead><tr><th>Brand / size</th><th>CB</th><th>Approved rate</th><th>Stock in the shop (CB × rate)</th><th>Check</th></tr></thead><tbody>';
+    section += '<div class="table-wrap"><table><thead><tr><th>Brand / size</th><th>CB</th><th>Approved rate</th><th>Stock in the shop (CB × rate)</th><th>Check</th><th></th></tr></thead><tbody>';
     section += pageRows.length ? pageRows.map(row => {
       const status = state.dashboard?.formulas?.stockValueEnabled === false ? "Calculation disabled" : row.stockValue !== null && row.stockValue !== undefined ? "Calculated" : row.cb === null || row.cb === undefined ? "Closing balance needed" : "Approved rate needed";
       const amount = row.stockValue !== null && row.stockValue !== undefined ? money(row.stockValue) : "—";
       const rate = row.governmentRate !== null && row.governmentRate !== undefined ? money(row.governmentRate) : "—";
       const name = esc(row.brand || "Brand needs review") + (row.size ? " · " + esc(row.size) : row.matchedRateSize ? " · " + esc(row.matchedRateSize) : "");
-      return '<tr><td><div class="table-main">' + name + '</div></td><td>' + esc(row.cb ?? "—") + '</td><td>' + rate + '</td><td><strong>' + amount + '</strong>' + (amount !== "—" ? '<div class="table-sub">' + esc(row.cb) + " × " + rate + " = " + amount + "</div>" : "") + '</td><td>' + esc(status) + '</td></tr>';
-    }).join("") : '<tr><td colspan="5" class="table-empty">No brand rows have been read on this page yet.</td></tr>';
+      return '<tr><td><div class="table-main">' + name + '</div></td><td>' + esc(row.cb ?? "—") + '</td><td>' + rate + '</td><td><strong>' + amount + '</strong>' + (amount !== "—" ? '<div class="table-sub">' + esc(row.cb) + " × " + rate + " = " + amount + "</div>" : "") + '</td><td>' + esc(status) + '</td><td><button class="button button-secondary button-small" data-open-row="' + esc(row.id) + '" data-open-page="' + row.pageNumber + '">Edit CB / rate</button></td></tr>';
+    }).join("") : '<tr><td colspan="6" class="table-empty">No brand rows have been read on this page yet.</td></tr>';
     return section + '</tbody></table></div></section>';
   }).join("");
   content.innerHTML = html;
