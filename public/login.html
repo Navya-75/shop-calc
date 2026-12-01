@@ -29,8 +29,14 @@
         </label>
         <label class="field">
           <span class="field-label">Password</span>
-          <input class="control-input" name="password" type="password" autocomplete="current-password" required>
+          <span class="password-input-wrap">
+            <input id="login-password" class="control-input" name="password" type="password" autocomplete="current-password" required>
+            <button class="password-visibility" type="button" data-password-target="login-password" aria-label="Show password" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </span>
         </label>
+        <label class="remember-choice"><input name="rememberMe" type="checkbox"><span>Stay signed in on this device</span></label>
         <p id="login-error" class="login-error" role="alert" aria-live="polite"></p>
         <button id="login-submit" class="button button-primary login-submit" type="submit">Sign in</button>
       </form>
@@ -41,12 +47,23 @@
         </label>
         <label class="field">
           <span class="field-label">Choose a password</span>
-          <input class="control-input" name="password" type="password" autocomplete="new-password" minlength="6" required>
+          <span class="password-input-wrap">
+            <input id="register-password" class="control-input" name="password" type="password" autocomplete="new-password" minlength="6" required>
+            <button class="password-visibility" type="button" data-password-target="register-password" aria-label="Show password" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </span>
         </label>
         <label class="field">
           <span class="field-label">Enter the password again</span>
-          <input class="control-input" name="passwordConfirm" type="password" autocomplete="new-password" minlength="6" required>
+          <span class="password-input-wrap">
+            <input id="register-password-confirm" class="control-input" name="passwordConfirm" type="password" autocomplete="new-password" minlength="6" required>
+            <button class="password-visibility" type="button" data-password-target="register-password-confirm" aria-label="Show password" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </span>
         </label>
+        <label class="remember-choice"><input name="rememberMe" type="checkbox"><span>Stay signed in on this device</span></label>
         <p id="register-error" class="login-error" role="alert" aria-live="polite"></p>
         <button id="register-submit" class="button button-primary login-submit" type="submit">Create account</button>
       </form>

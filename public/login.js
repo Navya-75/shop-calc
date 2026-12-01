@@ -29,6 +29,17 @@ function showMode(mode) {
 loginTab.addEventListener("click", () => showMode("login"));
 registerTab.addEventListener("click", () => showMode("register"));
 
+document.querySelectorAll(".password-visibility").forEach(button => {
+  button.addEventListener("click", () => {
+    const input = document.getElementById(button.dataset.passwordTarget);
+    if (!input) return;
+    const showing = input.type === "password";
+    input.type = showing ? "text" : "password";
+    button.setAttribute("aria-label", showing ? "Hide password" : "Show password");
+    button.setAttribute("aria-pressed", String(showing));
+  });
+});
+
 fetch("/api/auth/session", { headers: { accept: "application/json" } })
   .then(response => response.json())
   .then(session => { if (session.authenticated) window.location.replace("/"); })
@@ -44,7 +55,7 @@ loginForm.addEventListener("submit", async event => {
     const response = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ username: values.get("username"), password: values.get("password") }),
+      body: JSON.stringify({ username: values.get("username"), password: values.get("password"), rememberMe: values.get("rememberMe") === "on" }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Sign-in failed. Check the username and password.");
@@ -71,7 +82,7 @@ registerForm.addEventListener("submit", async event => {
     const response = await fetch("/api/auth/register", {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ username: values.get("username"), password }),
+      body: JSON.stringify({ username: values.get("username"), password, rememberMe: values.get("rememberMe") === "on" }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "The account could not be created.");

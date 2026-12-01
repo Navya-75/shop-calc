@@ -13,6 +13,14 @@
 .login-card .field { display: grid; gap: 7px; }
 .login-card .field-label { color: var(--ink); font-weight: 650; font-size: 15px; }
 .login-card .control-input { min-height: 50px; width: 100%; }
+.password-input-wrap { position: relative; display: block; }
+.password-input-wrap .control-input { padding-right: 52px; }
+.password-visibility { position: absolute; top: 50%; right: 8px; display: grid; width: 38px; height: 38px; place-items: center; transform: translateY(-50%); border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.password-visibility:hover { background: var(--surface-2); color: var(--ink); }
+.password-visibility:focus-visible { outline: 2px solid var(--wine); outline-offset: 1px; }
+.password-visibility svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.remember-choice { display: flex; align-items: center; gap: 9px; width: fit-content; color: var(--muted); font-size: 14px; cursor: pointer; }
+.remember-choice input { width: 17px; height: 17px; margin: 0; accent-color: var(--wine); }
 .login-submit { min-height: 50px; width: 100%; margin-top: 2px; }
 .login-submit:disabled { opacity: .7; cursor: wait; }
 .login-error { min-height: 22px; margin: -3px 0 0; color: var(--red); font-size: 14px; }

@@ -325,7 +325,8 @@ async function handle(request, response) {
     recordSignupAttempt(request);
     const body = await readJson(request, 8_192);
     const account = await registerAccount(db, body.username, body.password);
-    response.setHeader("set-cookie", sessionCookie(createSession(account)));
+    const rememberMe = body.rememberMe === true;
+    response.setHeader("set-cookie", sessionCookie(createSession(account, rememberMe), rememberMe));
     json(response, 201, { authenticated: true, username: account.username });
     return;
   }
@@ -344,7 +345,8 @@ async function handle(request, response) {
       return;
     }
     clearLoginFailures(request);
-    response.setHeader("set-cookie", sessionCookie(createSession(account)));
+    const rememberMe = body.rememberMe === true;
+    response.setHeader("set-cookie", sessionCookie(createSession(account, rememberMe), rememberMe));
     json(response, 200, { authenticated: true, username: account.username });
     return;
   }

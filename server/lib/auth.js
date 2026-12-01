@@ -4,6 +4,7 @@ const { promisify } = require("node:util");
 const scrypt = promisify(crypto.scrypt);
 const SESSION_COOKIE = "wine_shop_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const REMEMBERED_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_ATTEMPTS = 5;
 const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
@@ -88,9 +89,10 @@ function sessionUser(request, now = Date.now()) {
 
 function isAuthenticated(request) { return sessionUser(request) !== null; }
 
-function createSession(account) {
+function createSession(account, rememberMe = false) {
   const token = crypto.randomBytes(32).toString("hex");
-  sessions.set(token, { id: account.id, username: account.username, expiresAt: Date.now() + SESSION_TTL_MS });
+  const ttl = rememberMe ? REMEMBERED_SESSION_TTL_MS : SESSION_TTL_MS;
+  sessions.set(token, { id: account.id, username: account.username, expiresAt: Date.now() + ttl });
   cleanupSessions();
   return token;
 }
@@ -100,9 +102,10 @@ function invalidateSession(request) {
   if (token) sessions.delete(token);
 }
 
-function sessionCookie(token) {
+function sessionCookie(token, rememberMe = false) {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`;
+  const maxAge = rememberMe ? REMEMBERED_SESSION_TTL_MS : SESSION_TTL_MS;
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAge / 1000)}${secure}`;
 }
 
 function clearedSessionCookie() {
