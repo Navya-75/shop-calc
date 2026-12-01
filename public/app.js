@@ -136,6 +136,10 @@ function defaultRegisterDocumentId() {
 function loading(message = "Loading your records…") {
   content.innerHTML = '<div class="loading">' + esc(message) + "</div>";
 }
+function jobPageLabel(job) {
+  const pages = Array.isArray(job.currentPages) && job.currentPages.length ? job.currentPages : [job.current];
+  return pages.length > 1 ? "pages " + pages.join(", ") : "page " + pages[0];
+}
 async function render() {
   $("#page-title").textContent = titles[state.route] || "Dashboard";
   try {
@@ -238,7 +242,7 @@ async function renderVerify() {
   html += '<div class="toolbar"><label class="field" style="min-width:300px;margin:0"><span class="field-label">PDF file</span><select class="control-select" id="verify-document">' + docOptions(doc.id) + '</select></label><button class="button button-primary" data-extract="' + esc(doc.id) + '">↗ &nbsp; ' + readAction + '</button>';
   html += '<span class="spacer"></span><span>' + doc.pageCount + " pages · " + esc(doc.filename) + "</span></div>";
   html += '<div class="toolbar page-navigation"><button class="button button-secondary button-small" data-back-results>← Calculation results</button><button class="button button-secondary button-small" data-page="' + Math.max(1, pageNumber - 1) + '"' + (pageNumber <= 1 ? " disabled" : "") + '>← Previous page</button><span class="muted">Page ' + pageNumber + ' of ' + pageCount + '</span><button class="button button-secondary button-small" data-page="' + Math.min(pageCount, pageNumber + 1) + '"' + (pageNumber >= pageCount ? " disabled" : "") + '>Next page →</button></div>';
-  if (state.currentJob && state.currentJob.status === "running") html += '<div id="job-progress" class="notice">Reading ' + esc(state.currentJob.filename || state.documents.find(item => item.id === state.currentJob.documentId)?.filename || "PDF") + ": page " + state.currentJob.current + " of " + state.currentJob.total + "… " + state.currentJob.completed + " completed.</div>";
+  if (state.currentJob && state.currentJob.status === "running") html += '<div id="job-progress" class="notice">Reading ' + esc(state.currentJob.filename || state.documents.find(item => item.id === state.currentJob.documentId)?.filename || "PDF") + ": " + esc(jobPageLabel(state.currentJob)) + " of " + state.currentJob.total + "… " + state.currentJob.completed + " completed.</div>";
   html += '<div class="notice">Stock check: OB + RB − Sold = CB. Sales amount = Sold × government rate. Page 8 contains the final cash total.</div>';
   html += '<div class="page-tabs">';
   for (let p = 1; p <= pageCount; p++) html += '<button class="page-tab ' + (p === pageNumber ? "active" : "") + (p === 8 ? " page-tab-total" : "") + '" data-page="' + p + '"' + (p === 8 ? ' title="Totals and cash page"' : "") + '>' + (p === 8 ? "8 · TOTALS" : p) + "</button>";
@@ -563,7 +567,7 @@ async function startExtraction(documentId) {
     state.calculatedDocId = "";
     state.selectedEntry = "";
     const result = await api("/api/documents/" + encodeURIComponent(documentId) + "/extract", { method: "POST" });
-    state.currentJob = { id: result.jobId, documentId, filename: doc?.filename, status: "running", current: 0, total: result.pageCount, completed: 0 };
+    state.currentJob = { id: result.jobId, documentId, filename: doc?.filename, status: "running", current: 0, currentPages: [], total: result.pageCount, completed: 0 };
     toast("Started reading the pages. You can continue reviewing while it works.");
     pollJob(result.jobId);
     if (state.route !== "verify") nav("verify");
@@ -577,7 +581,7 @@ async function pollJob(jobId) {
     const progress = state.route === "verify" ? $("#job-progress") : null;
     if (progress) {
       const filename = job.filename || state.documents.find(item => item.id === job.documentId)?.filename || "PDF";
-      progress.textContent = "Reading " + filename + ": page " + job.current + " of " + job.total + "… " + job.completed + " completed.";
+      progress.textContent = "Reading " + filename + ": " + jobPageLabel(job) + " of " + job.total + "… " + job.completed + " completed.";
     }
     if (job.status === "running") return setTimeout(() => pollJob(jobId), 1300);
     state.currentJob = null;

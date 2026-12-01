@@ -72,6 +72,8 @@ const pageSchema = {
   },
   required: ["documentType", "registerDate", "category", "handwrittenPageTotal", "dailySummary", "rows", "pageNotes"],
 };
+const GEMINI_REQUEST_TIMEOUT_MS = 60_000;
+const GEMINI_REQUEST_ATTEMPTS = 2;
 
 const registerInstructions = "Read one photographed or scanned page from a wine shop register. This is transcription only. Never calculate, fill an unclear number, or silently choose between overwritten readings. Keep a blank printed cell as 0; use null and add a review note only when a mark is present but unreadable. Return one row per product-size line, preserving page order. Keep the printed brand label separate from the SIZE column. On continuation lines, copy the brand shown by the section and transcribe the size printed on that exact line; do not repeat another line's size. Do not let a label or number from one line shift onto its neighbor. A handwritten dash is not a number; use null and add a review note. The printed column headings vary by section; GB appears on beer pages. Return only rows that visibly contain a product or handwritten data, not empty printed rows. Preserve the writing as seen even when it looks mathematically wrong. Give an OCR confidence estimate for each row, 0 to 1, and include uncertainty in reviewNotes. bbox is a normalized rectangle around the row from the whole page image. Detect whether this is a daily_register, supplier_invoice, other, or unknown document. A handwritten amount at the bottom is handwrittenPageTotal. On page 8, read the CASH summary into dailySummary. Always include exactly these payment types in counterRows and in this order: PhonePe, Paytm, Bharath Pay, Swipe Card, even when both counter cells are blank. Blank payment or cash cells are 0; unreadable handwriting is null with a review note. Transcribe Other Cash, Expenditure, Balance, Cash, and TOTAL, but do not add or calculate them. The date should be YYYY-MM-DD only when the writing is clear; otherwise null.";
 
@@ -149,21 +151,45 @@ async function readWithGemini(imageBytes, { filename, pageNumber, model }) {
   let response;
   let payload;
   let lastError;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    response = await fetch(url, {
-      method: "POST",
-      headers: { "x-goog-api-key": key, "content-type": "application/json" },
-      signal: AbortSignal.timeout(180_000),
-      body,
-    });
-    payload = await response.json().catch(() => ({}));
+  for (let attempt = 0; attempt < GEMINI_REQUEST_ATTEMPTS; attempt++) {
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "x-goog-api-key": key, "content-type": "application/json" },
+        signal: AbortSignal.timeout(GEMINI_REQUEST_TIMEOUT_MS),
+        body,
+      });
+    } catch (error) {
+      if (error.name !== "TimeoutError" && error.name !== "AbortError") throw error;
+      lastError = new Error("Google Gemini did not respond within 60 seconds.");
+      lastError.code = "OCR_TEMPORARY_UNAVAILABLE";
+      if (attempt + 1 < GEMINI_REQUEST_ATTEMPTS) {
+        await wait(800);
+        continue;
+      }
+      throw lastError;
+    }
+    try {
+      payload = await response.json();
+    } catch (error) {
+      if (error.name === "TimeoutError" || error.name === "AbortError") {
+        lastError = new Error("Google Gemini did not respond within 60 seconds.");
+        lastError.code = "OCR_TEMPORARY_UNAVAILABLE";
+        if (attempt + 1 < GEMINI_REQUEST_ATTEMPTS) {
+          await wait(800);
+          continue;
+        }
+        throw lastError;
+      }
+      payload = {};
+    }
     if (response.ok) break;
     lastError = apiError(payload, response, "Google Gemini");
     if (lastError.code !== "OCR_TEMPORARY_UNAVAILABLE") throw lastError;
-    if (attempt < 3) await wait(1200 * (2 ** attempt));
+    if (attempt + 1 < GEMINI_REQUEST_ATTEMPTS) await wait(800);
   }
   if (!response?.ok) {
-    lastError.message = "Google's handwriting service is still busy after 3 automatic retries. The unread pages are saved to retry later.";
+    lastError.message = "Google Gemini is still busy after one retry. The unread pages are saved so you can retry them later.";
     throw lastError;
   }
   const candidate = payload.candidates?.[0];
