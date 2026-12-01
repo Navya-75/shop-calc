@@ -16,8 +16,12 @@
         </div>
         <div><strong>Hanuman Wines</strong><span>Daily accounts</span></div>
       </div>
-      <h1>Sign in</h1>
-      <p class="login-intro">Sign in to open the register checks, government rates, and reports.</p>
+      <h1 id="login-title">Sign in</h1>
+      <p id="login-intro" class="login-intro">Sign in to open the register checks, government rates, and reports.</p>
+      <div class="login-tabs" role="tablist" aria-label="Account options">
+        <button id="show-login" class="login-tab active" type="button" role="tab" aria-selected="true">Sign in</button>
+        <button id="show-register" class="login-tab" type="button" role="tab" aria-selected="false">Create account</button>
+      </div>
       <form id="login-form" novalidate>
         <label class="field">
           <span class="field-label">Username</span>
@@ -30,7 +34,23 @@
         <p id="login-error" class="login-error" role="alert" aria-live="polite"></p>
         <button id="login-submit" class="button button-primary login-submit" type="submit">Sign in</button>
       </form>
-      <p class="login-footnote">Ask the site manager for the sign-in details.</p>
+      <form id="register-form" novalidate hidden>
+        <label class="field">
+          <span class="field-label">Choose a username</span>
+          <input class="control-input" name="username" autocomplete="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9._-]+" required>
+        </label>
+        <label class="field">
+          <span class="field-label">Choose a password</span>
+          <input class="control-input" name="password" type="password" autocomplete="new-password" minlength="12" required>
+        </label>
+        <label class="field">
+          <span class="field-label">Enter the password again</span>
+          <input class="control-input" name="passwordConfirm" type="password" autocomplete="new-password" minlength="12" required>
+        </label>
+        <p id="register-error" class="login-error" role="alert" aria-live="polite"></p>
+        <button id="register-submit" class="button button-primary login-submit" type="submit">Create account</button>
+      </form>
+      <p class="login-footnote">All accounts share the same shop records, rates, and reports.</p>
     </main>
     <script src="/login.js" defer></script>
   </body>

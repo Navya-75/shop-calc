@@ -5,7 +5,11 @@
 .login-brand span { display: block; margin-top: 4px; color: var(--muted); font-size: 15px; }
 .login-card h1 { margin: 0; font-size: 30px; letter-spacing: -.5px; }
 .login-intro { margin: 9px 0 24px; color: var(--muted); line-height: 1.5; }
+.login-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 5px; margin-bottom: 19px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; }
+.login-tab { min-height: 42px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; color: var(--muted); font-weight: 650; }
+.login-tab.active { background: var(--surface); color: var(--wine); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
 .login-card form { display: grid; gap: 15px; }
+.login-card form[hidden] { display: none; }
 .login-card .field { display: grid; gap: 7px; }
 .login-card .field-label { color: var(--ink); font-weight: 650; font-size: 15px; }
 .login-card .control-input { min-height: 50px; width: 100%; }

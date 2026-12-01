@@ -1,6 +1,7 @@
 const state = {
   route: "dashboard",
   authEnabled: false,
+  username: "",
   dashboard: null,
   documents: [],
   rates: [],
@@ -820,7 +821,9 @@ async function startApp() {
     const session = await api("/api/auth/session");
     if (session.enabled && !session.authenticated) { window.location.replace("/login"); return; }
     state.authEnabled = session.enabled;
+    state.username = session.username || "";
     $("#signout-button").hidden = !state.authEnabled;
+    $("#session-username").textContent = state.username ? "Signed in as " + state.username : "";
     const data = await api("/api/dashboard");
     state.dashboard = data; state.documents = data.documents; state.rates = data.rates.rows;
     state.rateVersion = data.rates.version; state.reports = data.reports;

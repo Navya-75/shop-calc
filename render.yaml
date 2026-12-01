@@ -15,8 +15,6 @@ services:
         value: production
       - key: HOST
         value: 0.0.0.0
-      - key: APP_PASSWORD
-        sync: false
       - key: DATA_DIR
         value: /var/data
       - key: EDGE_PATH

@@ -12,7 +12,7 @@ const { readRegisterPage, ocrConfiguration } = require("./server/lib/ocr");
 const { buildReport, toWorkbook } = require("./server/lib/report-builder");
 const { renderReportPdf } = require("./server/lib/pdf-report");
 const { normalizeName, normalizeSize } = require("./server/lib/calculations");
-const { authEnabled, credentialsMatch, isAuthenticated, createSession, invalidateSession, sessionCookie, clearedSessionCookie, loginRateLimit, recordFailedLogin, clearLoginFailures } = require("./server/lib/auth");
+const { authEnabled, registerAccount, authenticateAccount, isAuthenticated, sessionUser, createSession, invalidateSession, sessionCookie, clearedSessionCookie, loginRateLimit, recordFailedLogin, clearLoginFailures, signupRateLimit, recordSignupAttempt } = require("./server/lib/auth");
 const exec = promisify(execFile);
 
 const ROOT = __dirname;
@@ -264,10 +264,6 @@ async function runOcrJob(job, document, ocr) {
 }
 
 async function initialize() {
-  if (process.env.NODE_ENV === "production") {
-    if (!authEnabled()) throw new Error("Sign-in is required for the hosted website. Set APP_PASSWORD in the service environment before starting.");
-    if (process.env.APP_PASSWORD.length < 12) throw new Error("APP_PASSWORD must be at least 12 characters for the hosted website.");
-  }
   await Promise.all([fs.mkdir(UPLOADS, { recursive: true }), fs.mkdir(PAGES, { recursive: true }), fs.mkdir(EXPORTS, { recursive: true }), fs.mkdir(TMP, { recursive: true })]);
   db = openDatabase(path.join(DATA, "wine-shop.sqlite"));
   if (getMeta(db, "cash_total_rule_confirmed") !== "true") {
@@ -303,11 +299,25 @@ async function handle(request, response) {
   const method = request.method.toUpperCase();
   const pathname = decodeURIComponent(url.pathname);
   if (pathname === "/api/auth/session" && method === "GET") {
-    json(response, 200, { enabled: authEnabled(), authenticated: isAuthenticated(request) });
+    const user = sessionUser(request);
+    json(response, 200, { enabled: true, authenticated: Boolean(user), username: user?.username || null });
+    return;
+  }
+  if (pathname === "/api/auth/register" && method === "POST") {
+    const limit = signupRateLimit(request);
+    if (!limit.allowed) {
+      response.setHeader("retry-after", String(limit.retryAfterSeconds));
+      json(response, 429, { error: "Too many accounts were created from this connection. Try again later." });
+      return;
+    }
+    recordSignupAttempt(request);
+    const body = await readJson(request, 8_192);
+    const account = await registerAccount(db, body.username, body.password);
+    response.setHeader("set-cookie", sessionCookie(createSession(account)));
+    json(response, 201, { authenticated: true, username: account.username });
     return;
   }
   if (pathname === "/api/auth/login" && method === "POST") {
-    if (!authEnabled()) { json(response, 409, { error: "Sign-in is not configured on this server." }); return; }
     const limit = loginRateLimit(request);
     if (!limit.allowed) {
       response.setHeader("retry-after", String(limit.retryAfterSeconds));
@@ -315,20 +325,21 @@ async function handle(request, response) {
       return;
     }
     const body = await readJson(request, 8_192);
-    if (!credentialsMatch(body.username, body.password)) {
+    const account = await authenticateAccount(db, body.username, body.password);
+    if (!account) {
       recordFailedLogin(request);
       json(response, 401, { error: "The username or password is incorrect." });
       return;
     }
     clearLoginFailures(request);
-    response.setHeader("set-cookie", sessionCookie(createSession()));
-    json(response, 200, { authenticated: true });
+    response.setHeader("set-cookie", sessionCookie(createSession(account)));
+    json(response, 200, { authenticated: true, username: account.username });
     return;
   }
   if (pathname === "/api/auth/logout" && method === "POST") {
     invalidateSession(request);
     response.setHeader("set-cookie", clearedSessionCookie());
-    json(response, 200, { authenticated: !authEnabled() });
+    json(response, 200, { authenticated: false });
     return;
   }
   const publicLoginFiles = new Set(["/login", "/login.html", "/login.js", "/login.css", "/styles.css"]);

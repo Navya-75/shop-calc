@@ -73,38 +73,17 @@ const pageSchema = {
   required: ["documentType", "registerDate", "category", "handwrittenPageTotal", "dailySummary", "rows", "pageNotes"],
 };
 
-function textFromResponse(response) {
-  if (typeof response.output_text === "string") return response.output_text;
-  for (const item of response.output ?? []) {
-    if (item.type !== "message") continue;
-    for (const content of item.content ?? []) {
-      if (content.type === "output_text" && content.text) return content.text;
-      if (content.type === "refusal") throw new Error("The handwriting service declined to read this page.");
-    }
-  }
-  throw new Error("The handwriting service returned no readable result.");
-}
-
 const registerInstructions = "Read one photographed or scanned page from a wine shop register. This is transcription only. Never calculate, fill an unclear number, or silently choose between overwritten readings. Keep a blank printed cell as 0; use null and add a review note only when a mark is present but unreadable. Return one row per product-size line, preserving page order. Keep the printed brand label separate from the SIZE column. On continuation lines, copy the brand shown by the section and transcribe the size printed on that exact line; do not repeat another line's size. Do not let a label or number from one line shift onto its neighbor. A handwritten dash is not a number; use null and add a review note. The printed column headings vary by section; GB appears on beer pages. Return only rows that visibly contain a product or handwritten data, not empty printed rows. Preserve the writing as seen even when it looks mathematically wrong. Give an OCR confidence estimate for each row, 0 to 1, and include uncertainty in reviewNotes. bbox is a normalized rectangle around the row from the whole page image. Detect whether this is a daily_register, supplier_invoice, other, or unknown document. A handwritten amount at the bottom is handwrittenPageTotal. On page 8, read the CASH summary into dailySummary. Always include exactly these payment types in counterRows and in this order: PhonePe, Paytm, Bharath Pay, Swipe Card, even when both counter cells are blank. Blank payment or cash cells are 0; unreadable handwriting is null with a review note. Transcribe Other Cash, Expenditure, Balance, Cash, and TOTAL, but do not add or calculate them. The date should be YYYY-MM-DD only when the writing is clear; otherwise null.";
 
 function ocrConfiguration() {
-  if (process.env.GEMINI_API_KEY) {
-    return {
+  return process.env.GEMINI_API_KEY
+    ? {
       configured: true,
       provider: "Google Gemini",
       model: process.env.GEMINI_VISION_MODEL || "gemini-3.1-flash-lite",
       keyName: "GEMINI_API_KEY",
-    };
-  }
-  if (process.env.OPENAI_API_KEY) {
-    return {
-      configured: true,
-      provider: "OpenAI",
-      model: process.env.OPENAI_VISION_MODEL || "gpt-6.2-astra",
-      keyName: "OPENAI_API_KEY",
-    };
-  }
-  return {
+    }
+    : {
     configured: false,
     provider: "Google Gemini",
     model: process.env.GEMINI_VISION_MODEL || "gemini-3.1-flash-lite",
@@ -198,49 +177,11 @@ async function readWithGemini(imageBytes, { filename, pageNumber, model }) {
   }
 }
 
-async function readRegisterPage(imageBytes, { filename, pageNumber, model, provider }) {
-  const selectedProvider = provider || ocrConfiguration().provider;
-  if (selectedProvider === "Google Gemini") return readWithGemini(imageBytes, { filename, pageNumber, model });
-  const key = process.env.OPENAI_API_KEY;
-  if (!key) {
-    throw new Error("OCR is not set up. Add GEMINI_API_KEY or OPENAI_API_KEY to the server environment, then restart the website.");
+async function readRegisterPage(imageBytes, { filename, pageNumber, model }) {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error("Google Gemini is not configured. Add GEMINI_API_KEY to the Render service's Environment settings, then redeploy.");
   }
-  const dataUrl = "data:image/jpeg;base64," + imageBytes.toString("base64");
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: { authorization: "Bearer " + key, "content-type": "application/json" },
-    body: JSON.stringify({
-      model: model || process.env.OPENAI_VISION_MODEL || "gpt-6.2-astra",
-      store: false,
-      input: [
-        {
-          role: "system",
-          content: registerInstructions,
-        },
-        {
-          role: "user",
-          content: [
-            { type: "input_text", text: "Transcribe " + filename + ", page " + pageNumber + ". Read the table structure on this page; do not assume the category or columns from another page." },
-            { type: "input_image", image_url: dataUrl, detail: "high" },
-          ],
-        },
-      ],
-      text: { format: { type: "json_schema", name: "register_page", strict: true, schema: pageSchema } },
-    }),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = payload?.error?.message || "The handwriting service returned " + response.status + ".";
-    const error = new Error(message);
-    const code = String(payload?.error?.code || payload?.error?.type || "").toLowerCase();
-    if (response.status === 402 || response.status === 429 || code.includes("quota") || code.includes("billing") || /no credits? remaining|insufficient[_ ]quota|billing hard limit|exceeded your current quota|credit balance/i.test(message)) {
-      error.code = "OCR_QUOTA_EXHAUSTED";
-    }
-    throw error;
-  }
-  if (payload.status === "incomplete") throw new Error("The handwriting service stopped before finishing this page.");
-  const result = JSON.parse(textFromResponse(payload));
-  return normalizedRows(result);
+  return readWithGemini(imageBytes, { filename, pageNumber, model });
 }
 
 module.exports = { readRegisterPage, ocrConfiguration };

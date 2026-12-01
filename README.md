@@ -42,7 +42,7 @@ On Windows, you can also double-click `Start Preview.cmd`. It starts the local s
 
 The first launch in this workspace creates a private local database, indexes the reference PDFs, and imports the 264 rates from the actual workbook. The original Excel and PDF files are not renamed, changed, or deleted. Those source files are excluded from GitHub, so a new Render deployment starts with an empty database; upload the rates workbook and daily PDFs in the website after deployment.
 
-The local server stays on this computer and does not require sign-in by default. To try the sign-in page locally, set `APP_USERNAME` and `APP_PASSWORD` in `.env`; use a password with at least 12 characters.
+The local server asks each person to create a username and password on first use. Accounts share the same shop records, rates, and reports.
 
 ## Set up handwriting recognition
 
@@ -74,17 +74,14 @@ This repository includes `Dockerfile` and `render.yaml`. The container installs 
 
 The Render Blueprint uses a paid `0.5c-512mb` web service and a 1 GB persistent disk mounted at `/var/data`. Render's free web services do not support persistent disks, and their local files can be lost on restart or deploy. Do not change this service to Render Free while it still stores the database and uploaded PDFs on its local disk.
 
-The service is reachable on the public internet and now requires a manager sign-in before any register, rate, or report data can be viewed. The default username is `manager`. Set a private password with at least 12 characters in Render's **Environment** settings as `APP_PASSWORD`; never put it in this repository or send it in chat. You can optionally set `APP_USERNAME` there to change the username. The hosted server will not start without `APP_PASSWORD`.
+The service is reachable on the public internet and requires sign-in before any register, rate, or report data can be viewed. Anyone can create an account from the sign-in page. All accounts share the same shop records, rates, and reports; the app does not have separate private workspaces or email-based password recovery. Each account uses a username and a password with at least 12 characters.
 
-When setting up the hosted service, configure these values in Render:
+For automatic handwriting reading, configure these values in Render:
 
-- `APP_PASSWORD`: your private sign-in password, at least 12 characters.
-- `GEMINI_API_KEY`: your private Gemini API key.
+- `GEMINI_API_KEY`: your private Google Gemini API key. The variable name must be exactly `GEMINI_API_KEY`; `OPENAI_API_KEY` is not used.
 - `GEMINI_VISION_MODEL`: `gemini-3.1-flash-lite` (the default in `render.yaml`).
 
-Set passwords and API keys in Render's Environment settings only. Do not add credentials, PDFs, or Excel workbooks to GitHub. The app's Render configuration binds to `0.0.0.0`, uses `/var/data` for the database and uploaded files, and keeps the health check available at `/api/health`.
-
-For an existing Render service, add `APP_PASSWORD` manually in **Environment** before deploying. Render does not automatically add a new `sync: false` secret to an already-created Blueprint service.
+Set API keys in Render's Environment settings only. Do not add credentials, PDFs, or Excel workbooks to GitHub. The app's Render configuration binds to `0.0.0.0`, uses `/var/data` for the database and uploaded files, and keeps the health check available at `/api/health`.
 
 To deploy, connect the GitHub repository in Render and create a Blueprint from `render.yaml`. After the service is live, upload the government rate workbook from **Manage Government Rates**, then upload the daily PDFs. The reference files are deliberately not copied into the GitHub repository.
 
